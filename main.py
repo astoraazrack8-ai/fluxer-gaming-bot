@@ -707,6 +707,20 @@ async def ask_ai(session, prompt):
     except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError):
         return "ما قدرت أوصل لخدمة الذكاء الاصطناعي حالياً."
 
+async def presence_loop(ws):
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await ws.send_json({
+                "op": 3,
+                "d": {"status": "online", "afk": False, "mobile": False}
+            })
+            print("Presence online reasserted.")
+        except Exception as exc:
+            print(f"Presence update failed: {exc!r}")
+            return
+
+
 async def heartbeat_loop(ws, interval, sequence_ref):
     while True:
         await asyncio.sleep(interval)
@@ -736,6 +750,7 @@ async def run():
         async with session.ws_connect(ws_url, heartbeat=None, max_msg_size=8 * 1024 * 1024) as ws:
             sequence_ref = {"sequence": None}
             heartbeat_task = None
+            presence_task = None
 
             try:
                 async for message in ws:
@@ -797,7 +812,10 @@ async def run():
                                     "op": 3,
                                     "d": {"status": "online", "afk": False, "mobile": False}
                                 })
-                                print("Presence set to online.")
+                                print("Presence update sent: online.")
+                                if presence_task:
+                                    presence_task.cancel()
+                                presence_task = asyncio.create_task(presence_loop(ws))
 
                             elif event == "MESSAGE_REACTION_ADD":
                                 guild_id = data.get("guild_id")
@@ -1008,6 +1026,12 @@ async def run():
                     heartbeat_task.cancel()
                     try:
                         await heartbeat_task
+                    except asyncio.CancelledError:
+                        pass
+                if presence_task:
+                    presence_task.cancel()
+                    try:
+                        await presence_task
                     except asyncio.CancelledError:
                         pass
 
