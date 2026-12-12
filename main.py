@@ -72,21 +72,14 @@ async def setup_guild(session, api_base, guild_id, requester_id):
     hidden_deny = str(1024 + 2048)
 
     plan = [
-        ("📢・الأخبار", view_history, read_only_deny, [
-            (0, "📢・الإعلانات"), (0, "📘・القوانين"), (0, "👋・الترحيب")
-        ]),
-        ("🤖・البوتات", chat_allow, "0", [
-            (0, "🤖・أوامر-البوتات")
-        ]),
-        ("🎮・الألعاب", chat_allow, "0", [
-            (0, "💬・شات-عام"), (0, "⛏️・ماينكرافت"), (0, "🎯・ببجي"), (0, "💡・اقتراحات")
-        ]),
-        ("🔊・الصوتيات", voice_allow, "0", [
-            (2, "🔊・فويس-عام"), (2, "⛏️・ماينكرافت-فويس"), (2, "🎯・ببجي-فويس")
-        ]),
-        ("🛡️・الإدارة", "0", hidden_deny, [
-            (0, "🛡️・شات-الإدارة"), (0, "📩・الشكاوى")
-        ]),
+        ("📌・البداية", view_history, read_only_deny, [(0, "👋・الترحيب"), (0, "📜・القوانين"), (0, "📢・الإعلانات"), (0, "🧭・دليل-السيرفر"), (0, "🎭・اختيار-الرتب"), (0, "📊・استطلاع-الرأي")]),
+        ("💬・المجتمع", chat_allow, "0", [(0, "💬・شات-عام"), (0, "☕・سوالف"), (0, "😂・ميمز"), (0, "📸・مشاركة-الصور"), (0, "🎬・مقاطع-وفيديو"), (0, "🎨・إبداعات"), (0, "🤖・مساعدة-الأعضاء"), (0, "💡・اقتراحات"), (0, "❓・أسئلة")]),
+        ("🎮・عالم-الألعاب", chat_allow, "0", [(0, "🎮・نقاش-الألعاب"), (0, "🕹️・ألعاب-جماعية"), (0, "🏆・تحديات-ومنافسات"), (0, "📅・تنظيم-اللعب"), (0, "👥・ابحث-عن-فريق"), (0, "📰・أخبار-الألعاب"), (0, "💻・ألعاب-PC"), (0, "🎯・ألعاب-تصويب"), (0, "🏎️・ألعاب-سباق"), (0, "⚽・ألعاب-رياضة"), (0, "🧩・ألعاب-خفيفة"), (0, "📱・ألعاب-جوال"), (0, "🎲・ألعاب-متنوعة"), (0, "🧠・نصائح-واستراتيجيات")]),
+        ("🎥・المحتوى-والإبداع", chat_allow, "0", [(0, "📺・البث-والستريم"), (0, "✂️・مونتاج"), (0, "🖼️・تصميم"), (0, "📷・لقطات-اللعب"), (0, "🔴・إعلانات-البث")]),
+        ("🎉・الفعاليات", chat_allow, "0", [(0, "🎉・إعلانات-الفعاليات"), (0, "🏅・نتائج-المسابقات"), (0, "🎁・الهدايا"), (0, "🗓️・جدول-الفعاليات")]),
+        ("🤖・البوت-والذكاء", chat_allow, "0", [(0, "🤖・أوامر-البوت"), (0, "🧠・اسأل-الذكاء"), (0, "🛠️・دعم-البوت")]),
+        ("🔊・الرومات-الصوتية", voice_allow, "0", [(2, "🔊・جلسة-عامة"), (2, "🎮・قيم-ونلعب"), (2, "👥・تجميع-فريق"), (2, "☕・سوالف-هادية"), (2, "🎵・استراحة"), (2, "🎙️・بودكاست"), (2, "🔒・غرفة-خاصة"), (2, "➕・أنشئ-غرفتك")]),
+        ("🛡️・مركز-الإدارة", "0", hidden_deny, [(0, "🛡️・شات-الإدارة"), (0, "📩・الشكاوى"), (0, "🚨・بلاغات"), (0, "📝・سجل-الإدارة"), (0, "📋・طلبات-الدعم")]),
     ]
 
     created_channels = 0
@@ -103,7 +96,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             if category:
                 channel_by_name[category_name] = category
                 created_channels += 1
-                await asyncio.sleep(6.2)
+                await asyncio.sleep(0.8)
         if not category:
             print(f"Could not create/find category: {category_name}")
             continue
@@ -127,7 +120,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             if created:
                 channel_by_name[channel_name] = created
                 created_channels += 1
-                await asyncio.sleep(6.2)
+                await asyncio.sleep(0.8)
 
     created_roles = 0
     existing_roles = 0
@@ -160,7 +153,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
         )
         if created:
             created_roles += 1
-            await asyncio.sleep(6.2)
+            await asyncio.sleep(0.8)
 
     welcome_channel = channel_by_name.get("👋・الترحيب")
     if welcome_channel and created_channels:
@@ -280,6 +273,24 @@ async def set_channel_writable(session, api_base, guild_id, channel_id, writable
     )
     return result is not None
 
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+AI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+async def ask_ai(session, prompt):
+    if not OPENAI_API_KEY:
+        return "ميزة الذكاء الاصطناعي غير مفعّلة. أضف OPENAI_API_KEY إلى Secrets في Codespaces."
+    headers = {"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"}
+    body = {"model": AI_MODEL, "messages": [{"role": "system", "content": "أنت مساعد مجتمع ألعاب عربي. أجب بالعربية الواضحة وباختصار، افهم السؤال واسأل للتوضيح عند الحاجة، ولا تخترع معلومات أو تدّعي تنفيذ أفعال. التزم بمحتوى مناسب للمراهقين."}, {"role": "user", "content": prompt[:4000]}], "temperature": 0.6, "max_tokens": 500}
+    try:
+        async with session.post("https://api.openai.com/v1/chat/completions", headers=headers, json=body) as response:
+            data = await response.json()
+            if response.status >= 400:
+                print(f"AI request failed ({response.status}): {data}")
+                return "تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً."
+            return data["choices"][0]["message"]["content"].strip()
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError):
+        return "ما قدرت أوصل لخدمة الذكاء الاصطناعي حالياً."
+
 async def heartbeat_loop(ws, interval, sequence_ref):
     while True:
         await asyncio.sleep(interval)
@@ -387,6 +398,12 @@ async def run():
                                         "!سحب_صلاحية @عضو — سحب الصلاحية\\n"
                                         "مسح — حذف رسائل الروم (آخر 100 رسالة)\\nف — فتح الكتابة\\nق — قفل الكتابة"
                                     )
+                                elif content.startswith("!اسأل "):
+                                    answer = await ask_ai(session, content[6:].strip())
+                                    await send_message(session, api_base, channel_id, answer)
+                                elif content.startswith("!ai "):
+                                    answer = await ask_ai(session, content[4:].strip())
+                                    await send_message(session, api_base, channel_id, answer)
                                 elif content.lower() in ("!setup", "!إعداد"):
                                     if guild_id:
                                         await send_message(session, api_base, channel_id, "⏳ عم أفحص الرومات والرتب...")
@@ -464,10 +481,9 @@ async def run():
                                 )
                                 if welcome:
                                     member_count = (guild or {}).get("member_count", "؟")
-                                    display = user.get("global_name") or user.get("username") or "عضو جديد"
                                     await send_message(
                                         session, api_base, welcome["id"],
-                                        f"🎉 أهلاً وسهلاً بك يا {display}!\n"
+                                        f"🎉 أهلاً وسهلاً بك <@{user.get(\"id\")}>!\n"
                                         f"❤️ نورت السيرفر، نتمنى لك وقتًا ممتعًا.\n"
                                         f"👥 صار عدد أعضاء السيرفر: {member_count}"
                                     )
