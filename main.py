@@ -713,6 +713,13 @@ async def run():
                         elif op == 1:
                             await ws.send_json({"op": 1, "d": sequence_ref["sequence"]})
 
+                        elif op == 7:
+                            print("Gateway requested reconnect (opcode 7).")
+                            break
+
+                        elif op == 9:
+                            print(f"Gateway invalid session (opcode 9): {payload.get('d')!r}")
+
                         elif op == 0:
                             if isinstance(payload.get("s"), int):
                                 sequence_ref["sequence"] = payload["s"]
@@ -916,7 +923,12 @@ async def run():
                                     )
 
                     elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                        print("Gateway connection closed.")
+                        print(
+                            "Gateway connection closed. "
+                            f"close_code={ws.close_code!r}, "
+                            f"exception={ws.exception()!r}, "
+                            f"message_type={message.type!r}"
+                        )
                         break
             finally:
                 if heartbeat_task:
