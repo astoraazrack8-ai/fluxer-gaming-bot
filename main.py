@@ -10,7 +10,6 @@ INSTANCE_ORIGIN = os.getenv("FLUXER_INSTANCE_ORIGIN", "https://fluxer.com")
 
 
 async def discover_api_base(session):
-    """Read Fluxer's instance discovery document instead of guessing API hosts."""
     url = INSTANCE_ORIGIN.rstrip("/") + "/.well-known/fluxer"
     async with session.get(url) as response:
         response.raise_for_status()
@@ -36,6 +35,12 @@ async def send_message(session, api_base, channel_id, content):
             print(f"Message send failed ({response.status}): {await response.text()}")
 
 
+async def heartbeat_loop(ws, interval, sequence_ref):
+    while True:
+        await asyncio.sleep(interval)
+        await ws.send_json({"op": 1, "d": sequence_ref["sequence"]})
+
+
 async def run():
     if not TOKEN:
         raise RuntimeError("Missing FLUXER_BOT_TOKEN. Add it as a Codespaces secret.")
@@ -56,84 +61,85 @@ async def run():
         print("Connecting to Fluxer Gateway...")
 
         async with session.ws_connect(ws_url, heartbeat=None, max_msg_size=16384) as ws:
-            last_sequence = None
-            heartbeat_interval = None
-            next_heartbeat = None
+            sequence_ref = {"sequence": None}
+            heartbeat_task = None
 
-            async for message in ws:
-                if message.type == aiohttp.WSMsgType.TEXT:
-                    try:
-                        payload = json.loads(message.data)
-                    except json.JSONDecodeError:
-                        print("Ignored a non-JSON Gateway message.")
-                        continue
+            try:
+                async for message in ws:
+                    if message.type == aiohttp.WSMsgType.TEXT:
+                        try:
+                            payload = json.loads(message.data)
+                        except json.JSONDecodeError:
+                            print("Ignored a non-JSON Gateway message.")
+                            continue
 
-                    op = payload.get("op")
+                        op = payload.get("op")
 
-                    if op == 10:  # Hello
-                        heartbeat_interval = payload["d"]["heartbeat_interval"] / 1000
-                        next_heartbeat = asyncio.get_running_loop().time() + heartbeat_interval
-                        await ws.send_json({
-                            "op": 2,
-                            "d": {
-                                "token": TOKEN,
-                                "properties": {
-                                    "os": "linux",
-                                    "browser": "Fluxer Gaming Bot",
-                                    "device": "server"
+                        if op == 10:  # Hello
+                            interval = payload["d"]["heartbeat_interval"] / 1000
+                            if heartbeat_task:
+                                heartbeat_task.cancel()
+                            heartbeat_task = asyncio.create_task(
+                                heartbeat_loop(ws, interval, sequence_ref)
+                            )
+                            await ws.send_json({
+                                "op": 2,
+                                "d": {
+                                    "token": TOKEN,
+                                    "properties": {
+                                        "os": "linux",
+                                        "browser": "Fluxer Gaming Bot",
+                                        "device": "server"
+                                    }
                                 }
-                            }
-                        })
-                        print("Identify sent; waiting for Ready.")
+                            })
+                            print("Identify sent; waiting for Ready.")
 
-                    elif op == 1:  # Server-requested heartbeat: answer immediately
-                        await ws.send_json({"op": 1, "d": last_sequence})
+                        elif op == 1:  # Server-requested heartbeat
+                            await ws.send_json({"op": 1, "d": sequence_ref["sequence"]})
 
-                    elif op == 11:  # Heartbeat ACK
+                        elif op == 0:  # Dispatch
+                            if isinstance(payload.get("s"), int):
+                                sequence_ref["sequence"] = payload["s"]
+
+                            event = payload.get("t")
+                            data = payload.get("d") or {}
+
+                            if event == "READY":
+                                user = data.get("user", {})
+                                print(f"Bot online as {user.get('username', 'unknown')}.")
+
+                            elif event == "MESSAGE_CREATE":
+                                author = data.get("author") or {}
+                                content = (data.get("content") or "").strip()
+                                channel_id = data.get("channel_id")
+
+                                if author.get("bot") or not channel_id:
+                                    continue
+
+                                if content.lower() == "!ping":
+                                    await send_message(
+                                        session, api_base, channel_id,
+                                        "🏓 Pong! Fluxer Gaming Bot شغّال."
+                                    )
+                                elif content.lower() in ("!help", "!مساعدة"):
+                                    await send_message(
+                                        session, api_base, channel_id,
+                                        "🤖 أوامر Fluxer Gaming Bot:\n"
+                                        "!ping — اختبار البوت\n"
+                                        "!help — عرض المساعدة"
+                                    )
+
+                    elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                        print("Gateway connection closed.")
+                        break
+            finally:
+                if heartbeat_task:
+                    heartbeat_task.cancel()
+                    try:
+                        await heartbeat_task
+                    except asyncio.CancelledError:
                         pass
-
-                    elif op == 0:  # Dispatch
-                        if isinstance(payload.get("s"), int):
-                            last_sequence = payload["s"]
-
-                        event = payload.get("t")
-                        data = payload.get("d") or {}
-
-                        if event == "READY":
-                            user = data.get("user", {})
-                            print(f"Bot online as {user.get('username', 'unknown')}.")
-
-                        elif event == "MESSAGE_CREATE":
-                            author = data.get("author") or {}
-                            content = (data.get("content") or "").strip()
-                            channel_id = data.get("channel_id")
-
-                            if author.get("bot") or not channel_id:
-                                continue
-
-                            if content.lower() == "!ping":
-                                await send_message(
-                                    session, api_base, channel_id,
-                                    "🏓 Pong! Fluxer Gaming Bot شغّال."
-                                )
-                            elif content.lower() in ("!help", "!مساعدة"):
-                                await send_message(
-                                    session, api_base, channel_id,
-                                    "🤖 أوامر Fluxer Gaming Bot:\n"
-                                    "!ping — اختبار البوت\n"
-                                    "!help — عرض المساعدة"
-                                )
-
-                    # Send a periodic heartbeat as well as answering server requests.
-                    if heartbeat_interval and next_heartbeat is not None:
-                        now = asyncio.get_running_loop().time()
-                        if now >= next_heartbeat:
-                            await ws.send_json({"op": 1, "d": last_sequence})
-                            next_heartbeat = now + heartbeat_interval
-
-                elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                    print("Gateway connection closed.")
-                    break
 
 
 if __name__ == "__main__":
