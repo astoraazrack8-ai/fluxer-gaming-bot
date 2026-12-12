@@ -387,7 +387,7 @@ async def run():
                                     if guild_id:
                                         await send_message(
                                             session, api_base, channel_id,
-                                            "⚠️ للتأكيد: اكتب !reset-confirm لحذف رومات وتصنيفات البوت المحددة ثم إعادة إنشائها. لن أحذف الرتب أو الرومات الأخرى."
+                                            "⚠️ للتأكيد: اكتب !reset-confirm لحذف رومات وتصنيفات ورتب البوت المحددة ثم إعادة إنشائها. لن ألمس قاعدة البيانات أو إعدادات التشغيل أو الرومات والرتب الأخرى."
                                         )
                                 elif content == "مسح":
                                     count = await clear_channel_messages(session, api_base, channel_id)
