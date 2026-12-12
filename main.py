@@ -33,17 +33,28 @@ def gateway_url_with_parameters(url):
 
 async def api_request(session, api_base, method, path, body=None):
     headers = {"Authorization": f"Bot {TOKEN}"}
-    async with session.request(method, f"{api_base}{path}", headers=headers, json=body) as response:
-        text = await response.text()
-        if response.status >= 400:
-            print(f"API {method} {path} failed ({response.status}): {text}")
-            return None
-        if response.status == 204 or not text:
-            return {}
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return {}
+    for attempt in range(5):
+        async with session.request(method, f"{api_base}{path}", headers=headers, json=body) as response:
+            text = await response.text()
+            if response.status == 429 and attempt < 4:
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    wait_seconds = max(1.0, float(retry_after)) if retry_after else 2.0 * (attempt + 1)
+                except ValueError:
+                    wait_seconds = 2.0 * (attempt + 1)
+                print(f"Rate limited on {method} {path}; retrying in {wait_seconds}s.")
+                await asyncio.sleep(wait_seconds)
+                continue
+            if response.status >= 400:
+                print(f"API {method} {path} failed ({response.status}): {text}")
+                return None
+            if response.status == 204 or not text:
+                return {}
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return {}
+    return None
 
 
 async def send_message(session, api_base, channel_id, content):
@@ -130,6 +141,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
 
     created_channels = 0
     existing_channels = 0
+    failed_items = []
     for category_name, allow, deny, children in plan:
         category = channel_by_name.get(category_name)
         if category:
@@ -145,6 +157,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
                 await asyncio.sleep(0.8)
         if not category:
             print(f"Could not create/find category: {category_name}")
+            failed_items.append(category_name)
             continue
 
         overwrite = await api_request(
@@ -166,7 +179,9 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             if created:
                 channel_by_name[channel_name] = created
                 created_channels += 1
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(1.2)
+            else:
+                failed_items.append(channel_name)
 
     created_roles = 0
     existing_roles = 0
@@ -229,10 +244,14 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             "👋 روم الترحيب جاهز! الرسائل فيه للأعضاء الجدد والبوت فقط."
         )
 
-    if created_channels == 0 and created_roles == 0:
-        return "✅ الرومات والرتب موجودة مسبقًا، ما كررت ولا أنشأت أي شيء."
-    return (f"✅ تم الإعداد! أنشأت {created_channels} روم/تصنيف و{created_roles} رتبة. "
-            f"الموجود مسبقًا: {existing_channels} روم/تصنيف و{existing_roles} رتبة.")
+    summary = (f"✅ انتهى فحص الإعداد. أُنشئ {created_channels} روم/تصنيف و{created_roles} رتبة. "
+               f"الموجود مسبقًا: {existing_channels} روم/تصنيف و{existing_roles} رتبة.")
+    if failed_items:
+        summary += "\n⚠️ تعذر إنشاء العناصر التالية: " + "، ".join(failed_items[:20])
+        summary += "\nراجع سجل تشغيل البوت لمعرفة سبب رفض API."
+    elif created_channels == 0 and created_roles == 0:
+        summary = "✅ كل الرومات والرتب موجودة مسبقًا. لم يتم إنشاء نسخ مكررة."
+    return summary
 
 
 async def reset_guild(session, api_base, guild_id, requester_id):
