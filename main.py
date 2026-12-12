@@ -247,18 +247,27 @@ def is_command_admin(guild_id, user_id, owner_id):
     return str(user_id) in saved.get(str(guild_id), [])
 
 async def clear_channel_messages(session, api_base, channel_id):
-    messages = await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}/messages?limit=100")
-    if messages is None or not isinstance(messages, list):
-        return None
     deleted = 0
-    for msg in messages:
-        mid = msg.get("id")
-        if not mid:
-            continue
-        result = await api_request(session, api_base, "DELETE", f"/v1/channels/{channel_id}/messages/{mid}")
-        if result is not None:
-            deleted += 1
-        await asyncio.sleep(0.15)
+    before = None
+    while True:
+        query = f"?limit=100" + (f"&before={before}" if before else "")
+        messages = await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}/messages{query}")
+        if messages is None or not isinstance(messages, list):
+            return None if deleted == 0 else deleted
+        if not messages:
+            break
+        oldest_id = messages[-1].get("id")
+        for msg in messages:
+            mid = msg.get("id")
+            if not mid:
+                continue
+            result = await api_request(session, api_base, "DELETE", f"/v1/channels/{channel_id}/messages/{mid}")
+            if result is not None:
+                deleted += 1
+            await asyncio.sleep(0.2)
+        if not oldest_id or len(messages) < 100:
+            break
+        before = oldest_id
     return deleted
 
 async def set_channel_writable(session, api_base, guild_id, channel_id, writable):
@@ -391,7 +400,7 @@ async def run():
                                         )
                                 elif content == "مسح":
                                     count = await clear_channel_messages(session, api_base, channel_id)
-                                    await send_message(session, api_base, channel_id, "🧹 تم حذف الرسائل." if count is not None else "❌ تعذر جلب الرسائل أو حذفها. افحص صلاحيات البوت.")
+                                    await send_message(session, api_base, channel_id, f"🧹 تم حذف {count} رسالة من الروم." if count is not None else "❌ تعذر جلب الرسائل أو حذفها. افحص صلاحيات البوت.")
                                 elif content == "ف":
                                     ok = await set_channel_writable(session, api_base, guild_id, channel_id, True)
                                     await send_message(session, api_base, channel_id, "🔓 تم فتح الروم للجميع." if ok else "❌ تعذر فتح الروم.")
