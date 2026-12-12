@@ -708,8 +708,8 @@ async def run():
                                     },
                                     "presence": {
                                         "status": "online",
-                                        "afk": false,
-                                        "mobile": false
+                                        "afk": False,
+                                        "mobile": False
                                     }
                                 }
                             })
@@ -802,8 +802,7 @@ async def run():
                                         await send_message(session, api_base, channel_id, "⛔ ما عندك صلاحية لاستخدام أوامر البوت.")
                                         continue
 
-
-                                elif content == "!اغلاق":
+                                if content == "!اغلاق":
                                     tickets = load_tickets()
                                     info = tickets.get(str(channel_id))
                                     if not info or info.get("closed"):
