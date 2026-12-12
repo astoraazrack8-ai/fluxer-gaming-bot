@@ -432,6 +432,58 @@ def normalize_chat_text(value):
     value = re.sub(r"[^a-z0-9\u0600-\u06ff]+", " ", value)
     return re.sub(r"\s+", " ", value).strip()
 
+SPAM_WARNING_FILE = "spam_warnings.json"
+SPAM_WINDOW_SECONDS = 8
+SPAM_MAX_MESSAGES = 5
+SPAM_DUPLICATE_LIMIT = 3
+SPAM_TRACKER = {}
+
+def is_spam_message(guild_id, channel_id, user_id, content):
+    now = asyncio.get_running_loop().time()
+    key = f"{guild_id}:{channel_id}:{user_id}"
+    state = SPAM_TRACKER.setdefault(key, {"times": [], "recent": []})
+    state["times"] = [t for t in state["times"] if now - t <= SPAM_WINDOW_SECONDS]
+    state["recent"] = [s for s in state["recent"] if now - s[0] <= SPAM_WINDOW_SECONDS]
+    normalized = normalize_chat_text(content)
+    state["times"].append(now)
+    state["recent"].append((now, normalized))
+    duplicate_count = sum(1 for _, value in state["recent"] if value and value == normalized)
+    return len(state["times"]) > SPAM_MAX_MESSAGES or duplicate_count >= SPAM_DUPLICATE_LIMIT
+
+async def moderate_spam_message(session, api_base, guild_id, channel_id, message_id, user_id, content):
+    if not is_spam_message(guild_id, channel_id, user_id, content):
+        return False
+    guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
+    if not guild or str(guild.get("owner_id")) == str(user_id) or is_command_admin(guild_id, user_id, guild.get("owner_id")):
+        return False
+    deleted = await api_request(session, api_base, "DELETE",
+        f"/v1/channels/{channel_id}/messages/{message_id}")
+    warnings = load_spam_warnings()
+    key = f"{guild_id}:{user_id}"
+    count = int(warnings.get(key, 0)) + 1
+    warnings[key] = count
+    save_spam_warnings(warnings)
+    notice = (f"⚠️ <@{user_id}> تم حذف رسالتك بسبب السبام أو تكرار الرسائل. "
+              f"هذا التحذير رقم {count}. خفف سرعة الإرسال ولا تكرر نفس الرسالة.")
+    if deleted is None:
+        notice += "\\n⚠️ لم أستطع حذف الرسالة؛ تحقق من صلاحية إدارة الرسائل."
+    await send_message(session, api_base, channel_id, notice)
+    return True
+
+def load_spam_warnings():
+    try:
+        with open(SPAM_WARNING_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_spam_warnings(data):
+    temp = SPAM_WARNING_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, SPAM_WARNING_FILE)
+
 LINK_WARNING_FILE = "link_ad_warnings.json"
 URL_PATTERN = re.compile(r"(?:https?://|www\\.|discord\\.gg/|discord(?:app)?\\.com/invite/|(?:[a-z0-9-]+\\.)+(?:com|net|org|gg|io|me|app|dev|site|xyz|store|tv|co)(?:/|\\b))", re.IGNORECASE)
 AD_PHRASES = (
@@ -954,10 +1006,15 @@ async def run():
                                     message_id = data.get("id")
                                     user_id = str(author.get("id") or "")
                                     if message_id and user_id:
-                                        handled = await moderate_links_and_ads(
+                                        handled = await moderate_spam_message(
                                             session, api_base, guild_id, channel_id,
                                             message_id, user_id, content
                                         )
+                                        if not handled:
+                                            handled = await moderate_links_and_ads(
+                                                session, api_base, guild_id, channel_id,
+                                                message_id, user_id, content
+                                            )
                                         if not handled:
                                             handled = await moderate_chat_message(
                                                 session, api_base, guild_id, channel_id,
