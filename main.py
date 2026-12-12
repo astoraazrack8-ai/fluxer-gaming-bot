@@ -1,97 +1,139 @@
 import asyncio
 import json
 import os
-import urllib.parse
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 
 import aiohttp
 
 TOKEN = os.getenv("FLUXER_BOT_TOKEN")
-API_BASE = os.getenv("FLUXER_API_BASE", "https://api.fluxer.com")
+INSTANCE_ORIGIN = os.getenv("FLUXER_INSTANCE_ORIGIN", "https://fluxer.com")
 
 
-async def send_message(session, channel_id, content):
-    url = f"{API_BASE}/v1/channels/{channel_id}/messages"
-    headers = {"Authorization": f"Bot {TOKEN}", "Content-Type": "application/json"}
+async def discover_api_base(session):
+    """Read Fluxer's instance discovery document instead of guessing API hosts."""
+    url = INSTANCE_ORIGIN.rstrip("/") + "/.well-known/fluxer"
+    async with session.get(url) as response:
+        response.raise_for_status()
+        data = await response.json()
+    api_base = data.get("endpoints", {}).get("api_public")
+    if not api_base:
+        raise RuntimeError("Fluxer discovery did not return endpoints.api_public")
+    return api_base.rstrip("/")
+
+
+def gateway_url_with_parameters(url):
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query.update({"v": "1", "encoding": "json"})
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+async def send_message(session, api_base, channel_id, content):
+    url = f"{api_base}/v1/channels/{channel_id}/messages"
+    headers = {"Authorization": f"Bot {TOKEN}"}
     async with session.post(url, headers=headers, json={"content": content}) as response:
         if response.status >= 400:
-            print("Message send failed:", response.status, await response.text())
-
-
-async def heartbeat(ws, interval):
-    while True:
-        await asyncio.sleep(interval)
-        await ws.send_json({"op": 1, "d": None})
+            print(f"Message send failed ({response.status}): {await response.text()}")
 
 
 async def run():
     if not TOKEN:
-        raise RuntimeError("Set FLUXER_BOT_TOKEN in your environment/secrets first.")
+        raise RuntimeError("Missing FLUXER_BOT_TOKEN. Add it as a Codespaces secret.")
 
-    headers = {"Authorization": f"Bot {TOKEN}"}
-    timeout = aiohttp.ClientTimeout(total=30)
-
+    timeout = aiohttp.ClientTimeout(total=60, connect=20, sock_read=None)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(f"{API_BASE}/v1/gateway/bot", headers=headers) as response:
+        api_base = await discover_api_base(session)
+        headers = {"Authorization": f"Bot {TOKEN}"}
+
+        async with session.get(f"{api_base}/v1/gateway/bot", headers=headers) as response:
             if response.status != 200:
-                raise RuntimeError(f"Could not get Gateway URL: {response.status} {await response.text()}")
+                raise RuntimeError(
+                    f"Gateway lookup failed ({response.status}): {await response.text()}"
+                )
             gateway = await response.json()
 
-        url = gateway["url"]
-        separator = "&" if "?" in url else "?"
-        url += separator + urllib.parse.urlencode({"v": "1", "encoding": "json"})
-
+        ws_url = gateway_url_with_parameters(gateway["url"])
         print("Connecting to Fluxer Gateway...")
-        async with session.ws_connect(url, heartbeat=None, max_msg_size=2**20) as ws:
-            heartbeat_task = None
+
+        async with session.ws_connect(ws_url, heartbeat=None, max_msg_size=16384) as ws:
+            last_sequence = None
+            heartbeat_interval = None
+            next_heartbeat = None
+
             async for message in ws:
-                if message.type != aiohttp.WSMsgType.TEXT:
-                    if message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                        break
-                    continue
-
-                payload = json.loads(message.data)
-                op = payload.get("op")
-
-                if op == 10:  # Hello
-                    interval = payload["d"]["heartbeat_interval"] / 1000
-                    heartbeat_task = asyncio.create_task(heartbeat(ws, interval))
-                    await ws.send_json({
-                        "op": 2,
-                        "d": {
-                            "token": TOKEN,
-                            "properties": {
-                                "os": "linux",
-                                "browser": "Fluxer Gaming Bot",
-                                "device": "server"
-                            }
-                        }
-                    })
-                    print("Identify sent; waiting for Ready.")
-
-                elif op == 0 and payload.get("t") == "READY":
-                    user = payload.get("d", {}).get("user", {})
-                    print(f"Bot online as {user.get('username', 'unknown')}.")
-
-                elif op == 0 and payload.get("t") == "MESSAGE_CREATE":
-                    data = payload.get("d", {})
-                    author = data.get("author", {})
-                    content = (data.get("content") or "").strip()
-                    channel_id = data.get("channel_id")
-
-                    if author.get("bot") or not channel_id:
+                if message.type == aiohttp.WSMsgType.TEXT:
+                    try:
+                        payload = json.loads(message.data)
+                    except json.JSONDecodeError:
+                        print("Ignored a non-JSON Gateway message.")
                         continue
 
-                    if content.lower() == "!ping":
-                        await send_message(session, channel_id, "🏓 Pong! Fluxer Gaming Bot شغّال.")
-                    elif content.lower() in ("!help", "!مساعدة"):
-                        await send_message(
-                            session,
-                            channel_id,
-                            "🤖 أوامر Fluxer Gaming Bot:\n!ping — اختبار البوت\n!help — عرض المساعدة"
-                        )
+                    op = payload.get("op")
 
-            if heartbeat_task:
-                heartbeat_task.cancel()
+                    if op == 10:  # Hello
+                        heartbeat_interval = payload["d"]["heartbeat_interval"] / 1000
+                        next_heartbeat = asyncio.get_running_loop().time() + heartbeat_interval
+                        await ws.send_json({
+                            "op": 2,
+                            "d": {
+                                "token": TOKEN,
+                                "properties": {
+                                    "os": "linux",
+                                    "browser": "Fluxer Gaming Bot",
+                                    "device": "server"
+                                }
+                            }
+                        })
+                        print("Identify sent; waiting for Ready.")
+
+                    elif op == 1:  # Server-requested heartbeat: answer immediately
+                        await ws.send_json({"op": 1, "d": last_sequence})
+
+                    elif op == 11:  # Heartbeat ACK
+                        pass
+
+                    elif op == 0:  # Dispatch
+                        if isinstance(payload.get("s"), int):
+                            last_sequence = payload["s"]
+
+                        event = payload.get("t")
+                        data = payload.get("d") or {}
+
+                        if event == "READY":
+                            user = data.get("user", {})
+                            print(f"Bot online as {user.get('username', 'unknown')}.")
+
+                        elif event == "MESSAGE_CREATE":
+                            author = data.get("author") or {}
+                            content = (data.get("content") or "").strip()
+                            channel_id = data.get("channel_id")
+
+                            if author.get("bot") or not channel_id:
+                                continue
+
+                            if content.lower() == "!ping":
+                                await send_message(
+                                    session, api_base, channel_id,
+                                    "🏓 Pong! Fluxer Gaming Bot شغّال."
+                                )
+                            elif content.lower() in ("!help", "!مساعدة"):
+                                await send_message(
+                                    session, api_base, channel_id,
+                                    "🤖 أوامر Fluxer Gaming Bot:\n"
+                                    "!ping — اختبار البوت\n"
+                                    "!help — عرض المساعدة"
+                                )
+
+                    # Send a periodic heartbeat as well as answering server requests.
+                    if heartbeat_interval and next_heartbeat is not None:
+                        now = asyncio.get_running_loop().time()
+                        if now >= next_heartbeat:
+                            await ws.send_json({"op": 1, "d": last_sequence})
+                            next_heartbeat = now + heartbeat_interval
+
+                elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    print("Gateway connection closed.")
+                    break
 
 
 if __name__ == "__main__":
