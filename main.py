@@ -65,6 +65,24 @@ async def send_message(session, api_base, channel_id, content):
     if result is not None:
         print("Message sent successfully.")
 
+async def send_direct_message(session, api_base, user_id, content):
+    dm = await api_request(
+        session, api_base, "POST", "/v1/users/@me/channels",
+        {"recipient_id": str(user_id)}
+    )
+    if not dm or not dm.get("id"):
+        print(f"Could not open a DM with user {user_id}.")
+        return False
+    result = await api_request(
+        session, api_base, "POST",
+        f"/v1/channels/{dm['id']}/messages", {"content": content}
+    )
+    if result is None:
+        print(f"Could not send a DM to user {user_id}.")
+        return False
+    print(f"Private ticket notice sent to user {user_id}.")
+    return True
+
 
 async def ensure_server_rules(session, api_base, channel_id):
     marker = "📜 **قوانين مجتمع الألعاب**"
@@ -599,7 +617,7 @@ async def open_ticket(session, api_base, guild_id, user_id, user_name, ticket_ty
     existing = load_tickets()
     for channel_id, info in existing.items():
         if str(info.get("guild_id")) == str(guild_id) and str(info.get("owner_id")) == str(user_id) and not info.get("closed"):
-            return None, "عندك تكت مفتوح بالفعل: <#" + str(channel_id) + ">"
+            return None, "DUPLICATE_TICKET:" + str(channel_id)
     safe_name = "".join(ch for ch in str(user_name) if ch.isalnum() or ch in "-_")[:18] or "member"
     room_name = "🎫-" + ticket_type + "-" + safe_name
     overwrites = [
@@ -769,7 +787,15 @@ async def run():
                                             category.get("id"), logs.get("id") if logs else None
                                         )
                                         if not room:
-                                            await send_message(session, api_base, channel_id, "ℹ️ " + result_message)
+                                            if result_message.startswith("DUPLICATE_TICKET:"):
+                                                existing_channel_id = result_message.split(":", 1)[1]
+                                                await send_direct_message(
+                                                    session, api_base, user_id,
+                                                    "ℹ️ عندك تكت مفتوح بالفعل: <#" + existing_channel_id + ">\\n"
+                                                    "ادخل على التكت الحالي وكمل طلبك هناك. ما في داعي تفتح تكت ثاني."
+                                                )
+                                            else:
+                                                await send_message(session, api_base, channel_id, "ℹ️ " + result_message)
                                     else:
                                         await send_message(session, api_base, channel_id, "❌ قسم الدعم غير موجود. شغّل !setup.")
                             elif event == "MESSAGE_CREATE":
