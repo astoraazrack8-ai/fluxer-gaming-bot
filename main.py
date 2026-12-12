@@ -132,12 +132,23 @@ async def setup_guild(session, api_base, guild_id, requester_id):
     created_roles = 0
     existing_roles = 0
     role_plan = [
-        ("👑・المالك", 0xF1C40F),
-        ("🛡️・الإدارة", 0xE74C3C),
-        ("🔨・مشرف", 0x3498DB),
-        ("💎・VIP", 0x9B59B6),
-        ("🎮・لاعب", 0x2ECC71),
-        ("👤・عضو", 0x95A5A6),
+        ("👑・Owner", 0xF1C40F), ("💎・Co Owner", 0x3498DB),
+        ("🏛️・Founder", 0x5DADE2), ("⚜️・CEO", 0xF7DC6F),
+        ("🛡️・Executive", 0x9B59B6), ("🤖・Bot Manager", 0x1ABC9C),
+        ("🔱・Head Admin", 0xC0392B), ("⚔️・High Admin", 0x922B21),
+        ("🛡️・Admin", 0xE67E22), ("🔨・Moderator", 0xF4D03F),
+        ("🎯・Trial Moderator", 0xF9E79F), ("💠・Head Staff", 0x3498DB),
+        ("🔰・Staff", 0x27AE60), ("👑・Royal", 0x8E44AD),
+        ("💎・Legendary", 0x2980B9), ("🔥・Elite", 0xC0392B),
+        ("🌟・MVP", 0x2471A3), ("🏆・VIP", 0xD4AC0D),
+        ("💫・Special Member", 0x76D7C4), ("🎥・Streamer", 0xAF7AC5),
+        ("▶️・YouTuber", 0xE74C3C), ("🎵・TikToker", 0xE84393),
+        ("🎨・Creator", 0xBB8FCE), ("🤝・Friend", 0xF7DC6F),
+        ("💰・Store Customer", 0x58D68D), ("👤・Member", 0x95A5A6),
+        ("🌱・New Member", 0xD5D8DC), ("🥇・Event Winner", 0xD4AC0D),
+        ("🎁・Giveaway Winner", 0xF5B041), ("🔥・Active Member", 0xE67E22),
+        ("💬・Chat Champion", 0x5DADE2), ("🎖️・Trusted", 0x7DCEA0),
+        ("🚫・Retired Staff", 0x7B7D7D),
     ]
     for role_name, color in role_plan:
         if role_name in role_names:
@@ -191,8 +202,74 @@ async def reset_guild(session, api_base, guild_id, requester_id):
             if result is not None:
                 deleted += 1
                 await asyncio.sleep(1)
-    return f"🗑️ حذفت {deleted} من رومات وتصنيفات البوت. الرتب وباقي رومات السيرفر ما انحذفت."
+    role_names = {
+        "👑・المالك", "🛡️・الإدارة", "🔨・مشرف", "💎・VIP", "🎮・لاعب", "👤・عضو",
+        "👑・Owner", "💎・Co Owner", "🏛️・Founder", "⚜️・CEO", "🛡️・Executive",
+        "🤖・Bot Manager", "🔱・Head Admin", "⚔️・High Admin", "🛡️・Admin",
+        "🔨・Moderator", "🎯・Trial Moderator", "💠・Head Staff", "🔰・Staff",
+        "👑・Royal", "💎・Legendary", "🔥・Elite", "🌟・MVP", "🏆・VIP",
+        "💫・Special Member", "🎥・Streamer", "▶️・YouTuber", "🎵・TikToker",
+        "🎨・Creator", "🤝・Friend", "💰・Store Customer", "🌱・New Member",
+        "🥇・Event Winner", "🎁・Giveaway Winner", "🔥・Active Member",
+        "💬・Chat Champion", "🎖️・Trusted", "🚫・Retired Staff"
+    }
+    roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+    deleted_roles = 0
+    if roles is not None:
+        for role in roles:
+            if role.get("name") in role_names and not role.get("managed"):
+                result = await api_request(session, api_base, "DELETE", f"/v1/guilds/{guild_id}/roles/{role['id']}")
+                if result is not None:
+                    deleted_roles += 1
+                    await asyncio.sleep(0.5)
+    return f"🗑️ حذفت {deleted} روم/تصنيف و{deleted_roles} رتبة من إعداد البوت فقط. قاعدة البيانات وإعدادات البوت لم تُمس."
 
+
+PERMISSIONS_FILE = "command_permissions.json"
+
+def load_command_permissions():
+    try:
+        with open(PERMISSIONS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_command_permissions(data):
+    temp = PERMISSIONS_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, PERMISSIONS_FILE)
+
+def is_command_admin(guild_id, user_id, owner_id):
+    if str(user_id) == str(owner_id):
+        return True
+    saved = load_command_permissions()
+    return str(user_id) in saved.get(str(guild_id), [])
+
+async def clear_channel_messages(session, api_base, channel_id):
+    messages = await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}/messages?limit=100")
+    if messages is None or not isinstance(messages, list):
+        return None
+    deleted = 0
+    for msg in messages:
+        mid = msg.get("id")
+        if not mid:
+            continue
+        result = await api_request(session, api_base, "DELETE", f"/v1/channels/{channel_id}/messages/{mid}")
+        if result is not None:
+            deleted += 1
+        await asyncio.sleep(0.15)
+    return deleted
+
+async def set_channel_writable(session, api_base, guild_id, channel_id, writable):
+    allow = str(2048 if writable else 0)
+    deny = str(0 if writable else 2048)
+    result = await api_request(
+        session, api_base, "PUT",
+        f"/v1/channels/{channel_id}/permissions/{guild_id}",
+        {"type": 0, "allow": allow, "deny": deny}
+    )
+    return result is not None
 
 async def heartbeat_loop(ws, interval, sequence_ref):
     while True:
@@ -275,16 +352,13 @@ async def run():
                                 if author.get("bot") or not channel_id:
                                     continue
 
-                                # Only the server owner may issue bot commands.
-                                if content.startswith("!") and guild_id:
-                                    guild_info = await api_request(
-                                        session, api_base, "GET", f"/v1/guilds/{guild_id}"
-                                    )
-                                    if not guild_info or str(guild_info.get("owner_id")) != str(author.get("id")):
-                                        print(f"Ignored command from non-owner user {author.get('id')}.")
-                                        continue
-                                elif content.startswith("!"):
+                                if content.startswith("!") and not guild_id:
                                     continue
+                                if content.startswith("!") and guild_id:
+                                    guild_info = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
+                                    if not guild_info or not is_command_admin(guild_id, author.get("id"), guild_info.get("owner_id")):
+                                        await send_message(session, api_base, channel_id, "⛔ ما عندك صلاحية لاستخدام أوامر البوت.")
+                                        continue
 
                                 if content.lower() == "!ping":
                                     await send_message(
@@ -299,7 +373,10 @@ async def run():
                                         "!help — عرض المساعدة\n"
                                         "!setup — إنشاء الرومات بدون تكرار (للمالك فقط)\n"
                                         "!reset — طلب حذف رومات البوت وإعادة إنشائها (للمالك فقط)\n"
-                                        "!reset-confirm — تأكيد الحذف وإعادة الإنشاء"
+                                        "!reset-confirm — تأكيد حذف رومات ورتب البوت وإعادة إنشائها\\n"
+                                        "!اعطاء_صلاحية @عضو — منح صلاحيات الإدارة للأوامر\\n"
+                                        "!سحب_صلاحية @عضو — سحب الصلاحية\\n"
+                                        "مسح — حذف رسائل الروم (آخر 100 رسالة)\\nف — فتح الكتابة\\nق — قفل الكتابة"
                                     )
                                 elif content.lower() in ("!setup", "!إعداد"):
                                     if guild_id:
@@ -312,6 +389,48 @@ async def run():
                                             session, api_base, channel_id,
                                             "⚠️ للتأكيد: اكتب !reset-confirm لحذف رومات وتصنيفات البوت المحددة ثم إعادة إنشائها. لن أحذف الرتب أو الرومات الأخرى."
                                         )
+                                elif content == "مسح":
+                                    count = await clear_channel_messages(session, api_base, channel_id)
+                                    await send_message(session, api_base, channel_id, "🧹 تم حذف الرسائل." if count is not None else "❌ تعذر جلب الرسائل أو حذفها. افحص صلاحيات البوت.")
+                                elif content == "ف":
+                                    ok = await set_channel_writable(session, api_base, guild_id, channel_id, True)
+                                    await send_message(session, api_base, channel_id, "🔓 تم فتح الروم للجميع." if ok else "❌ تعذر فتح الروم.")
+                                elif content == "ق":
+                                    ok = await set_channel_writable(session, api_base, guild_id, channel_id, False)
+                                    await send_message(session, api_base, channel_id, "🔒 تم قفل الكتابة عن الأعضاء." if ok else "❌ تعذر قفل الروم.")
+                                elif content.startswith("!اعطاء_صلاحية"):
+                                    if str(author.get("id")) != str(guild_info.get("owner_id")):
+                                        await send_message(session, api_base, channel_id, "⛔ المالك فقط يستطيع منح الصلاحيات.")
+                                    else:
+                                        import re
+                                        match = re.search(r"<@!?([0-9]+)>", content)
+                                        if not match:
+                                            await send_message(session, api_base, channel_id, "استخدم: !اعطاء_صلاحية @الشخص")
+                                        else:
+                                            saved = load_command_permissions()
+                                            members = saved.setdefault(str(guild_id), [])
+                                            target = match.group(1)
+                                            if target not in members:
+                                                members.append(target)
+                                            save_command_permissions(saved)
+                                            await send_message(session, api_base, channel_id, "✅ تم منح صلاحية أوامر المسح والفتح والقفل.")
+                                elif content.startswith("!سحب_صلاحية"):
+                                    if str(author.get("id")) != str(guild_info.get("owner_id")):
+                                        await send_message(session, api_base, channel_id, "⛔ المالك فقط يستطيع سحب الصلاحيات.")
+                                    else:
+                                        import re
+                                        match = re.search(r"<@!?([0-9]+)>", content)
+                                        if not match:
+                                            await send_message(session, api_base, channel_id, "استخدم: !سحب_صلاحية @الشخص")
+                                        else:
+                                            saved = load_command_permissions()
+                                            saved[str(guild_id)] = [x for x in saved.get(str(guild_id), []) if x != match.group(1)]
+                                            save_command_permissions(saved)
+                                            await send_message(session, api_base, channel_id, "✅ تم سحب الصلاحية.")
+                                elif content == "!قائمة_الصلاحيات":
+                                    saved = load_command_permissions()
+                                    members = saved.get(str(guild_id), [])
+                                    await send_message(session, api_base, channel_id, "المصرح لهم: " + (", ".join(members) if members else "لا يوجد"))
                                 elif content.lower() == "!reset-confirm":
                                     if guild_id:
                                         await send_message(session, api_base, channel_id, "⏳ عم بحذف رومات البوت وبعيد إنشاءها...")
