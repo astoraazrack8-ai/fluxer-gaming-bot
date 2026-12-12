@@ -485,7 +485,7 @@ def save_spam_warnings(data):
     os.replace(temp, SPAM_WARNING_FILE)
 
 LINK_WARNING_FILE = "link_ad_warnings.json"
-URL_PATTERN = re.compile(r"(?:https?://|www\\.|discord\\.gg/|discord(?:app)?\\.com/invite/|(?:[a-z0-9-]+\\.)+(?:com|net|org|gg|io|me|app|dev|site|xyz|store|tv|co)(?:/|\\b))", re.IGNORECASE)
+URL_PATTERN = re.compile(r"(?:https?://|www\.|discord\.gg/|discord(?:app)?\.com/invite/|(?:[a-z0-9-]+\.)+(?:com|net|org|gg|io|me|app|dev|site|xyz|store|tv|co)(?:/|\b))", re.IGNORECASE)
 AD_PHRASES = (
     "تعالوا سيرفري", "ادخلوا سيرفري", "انضموا لسيرفري", "سيرفري الجديد",
     "اعلان سيرفر", "سيرفرنا", "رابط سيرفري", "تابعوني", "زوروا موقعي",
@@ -1188,8 +1188,23 @@ async def run():
                         pass
 
 
+async def run_forever():
+    """Keep the bot alive and reconnect after gateway/network failures."""
+    delay = 5
+    while True:
+        try:
+            await run()
+            print("Gateway session ended; reconnecting.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"Bot connection failed: {type(exc).__name__}: {exc}")
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 60)
+
+
 if __name__ == "__main__":
     try:
-        asyncio.run(run())
+        asyncio.run(run_forever())
     except KeyboardInterrupt:
         print("Bot stopped.")
