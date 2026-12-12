@@ -159,15 +159,8 @@ async def setup_guild(session, api_base, guild_id, requester_id):
 
 
     ticket_panel = channel_by_name.get("🎫・فتح-تكت")
-    if ticket_panel and created_channels:
-        await send_message(
-            session, api_base, ticket_panel["id"],
-            "🎫 **الدعم الفني**\n"
-            "اختر نوع طلبك بإرسال رقم واحد في هذه الروم:\n"
-            "1️⃣ مشكلة تقنية\n2️⃣ شكوى\n3️⃣ استفسار\n4️⃣ طلب مساعدة\n5️⃣ اقتراح\n6️⃣ التواصل مع الإدارة\n\n"
-            "أرسل رقم الخيار فقط هنا لفتح التكت.\n"
-            "⚠️ يمنع فتح تكت بدون سبب واضح أو تكرار التكت لنفس المشكلة."
-        )
+    if ticket_panel:
+        await ensure_ticket_panel(session, api_base, guild_id, ticket_panel["id"])
     laws_channel = channel_by_name.get("📜・قوانين-الدعم")
     if laws_channel and created_channels:
         await send_message(
@@ -310,13 +303,61 @@ async def set_channel_writable(session, api_base, guild_id, channel_id, writable
 
 TICKETS_FILE = "tickets.json"
 TICKET_TYPES = {
-    "1": "مشكلة-تقنية",
-    "2": "شكوى",
-    "3": "استفسار",
-    "4": "طلب-مساعدة",
-    "5": "اقتراح",
-    "6": "التواصل-مع-الإدارة",
+    "🛠️": "مشكلة-تقنية",
+    "🚨": "شكوى",
+    "❓": "استفسار",
+    "📩": "طلب-مساعدة",
+    "💡": "اقتراح",
+    "👑": "التواصل-مع-الإدارة",
 }
+TICKET_PANEL_FILE = "ticket_panel.json"
+
+def load_ticket_panels():
+    try:
+        with open(TICKET_PANEL_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_ticket_panels(data):
+    temp = TICKET_PANEL_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, TICKET_PANEL_FILE)
+
+async def ensure_ticket_panel(session, api_base, guild_id, channel_id):
+    panels = load_ticket_panels()
+    if str(guild_id) in panels:
+        existing = await api_request(session, api_base, "GET",
+            f"/v1/channels/{channel_id}/messages/{panels[str(guild_id)]}")
+        if existing:
+            return
+    panel = await api_request(
+        session, api_base, "POST", f"/v1/channels/{channel_id}/messages",
+        {"content":
+            "🎫 **الدعم الفني**\n"
+            "اختر نوع طلبك بالضغط على رمز التفاعل المناسب أسفل الرسالة:\n\n"
+            "🛠️ — مشكلة تقنية\n"
+            "🚨 — شكوى\n"
+            "❓ — استفسار\n"
+            "📩 — طلب مساعدة\n"
+            "💡 — اقتراح\n"
+            "👑 — التواصل مع الإدارة\n\n"
+            "⚠️ يمنع فتح تكت بدون سبب واضح أو تكرار التكت لنفس المشكلة."
+        }
+    )
+    if not panel or not panel.get("id"):
+        print("Could not create ticket selection panel.")
+        return
+    panels[str(guild_id)] = str(panel["id"])
+    save_ticket_panels(panels)
+    from urllib.parse import quote
+    for emoji in TICKET_TYPES:
+        await api_request(session, api_base, "PUT",
+            f"/v1/channels/{channel_id}/messages/{panel['id']}/reactions/{quote(emoji, safe='')}/@me")
+        await asyncio.sleep(0.2)
+
 
 def load_tickets():
     try:
@@ -459,6 +500,35 @@ async def run():
                                 user = data.get("user", {})
                                 print(f"Bot online as {user.get('username', 'unknown')}.")
 
+                            elif event == "MESSAGE_REACTION_ADD":
+                                guild_id = data.get("guild_id")
+                                user_id = str(data.get("user_id") or "")
+                                channel_id = str(data.get("channel_id") or "")
+                                message_id = str(data.get("message_id") or "")
+                                emoji = (data.get("emoji") or {}).get("name")
+                                panels = load_ticket_panels()
+                                if (guild_id and user_id and message_id
+                                        and panels.get(str(guild_id)) == message_id
+                                        and emoji in TICKET_TYPES):
+                                    ticket_type = TICKET_TYPES[emoji].replace("-", " ")
+                                    channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
+                                    roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+                                    support_role = next((r for r in (roles or []) if r.get("name") == "🎫・Ticket Support"), None)
+                                    category = next((c for c in (channels or []) if c.get("name") == "🎫・الدعم-الفني"), None)
+                                    logs = next((c for c in (channels or []) if c.get("name") == "🧾・سجل-التكت"), None)
+                                    member = data.get("member") or {}
+                                    user = member.get("user") or {}
+                                    user_name = member.get("nick") or user.get("username") or "عضو"
+                                    if category:
+                                        room, result_message = await open_ticket(
+                                            session, api_base, guild_id, user_id, user_name,
+                                            ticket_type, support_role.get("id") if support_role else None,
+                                            category.get("id"), logs.get("id") if logs else None
+                                        )
+                                        if not room:
+                                            await send_message(session, api_base, channel_id, "ℹ️ " + result_message)
+                                    else:
+                                        await send_message(session, api_base, channel_id, "❌ قسم الدعم غير موجود. شغّل !setup.")
                             elif event == "MESSAGE_CREATE":
                                 author = data.get("author") or {}
                                 content = (data.get("content") or "").strip()
@@ -467,28 +537,6 @@ async def run():
                                 if author.get("bot") or not channel_id:
                                     continue
 
-                                if content in TICKET_TYPES and guild_id:
-                                    source_channel = await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}")
-                                    if (source_channel or {}).get("name") == "🎫・فتح-تكت":
-                                        ticket_type = TICKET_TYPES[content].replace("-", " ")
-                                        channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
-                                        roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
-                                        support_role = next((r for r in (roles or []) if r.get("name") == "🎫・Ticket Support"), None)
-                                        category = next((c for c in (channels or []) if c.get("name") == "🎫・الدعم-الفني"), None)
-                                        logs = next((c for c in (channels or []) if c.get("name") == "🧾・سجل-التكت"), None)
-                                        if category:
-                                            author_name = (data.get("member") or {}).get("nick") or author.get("username") or "عضو"
-                                            room, result_message = await open_ticket(
-                                                session, api_base, guild_id, author.get("id"), author_name,
-                                                ticket_type, support_role.get("id") if support_role else None,
-                                                category.get("id"), logs.get("id") if logs else None
-                                            )
-                                            if room:
-                                                await send_message(session, api_base, channel_id, f"✅ تم فتح تكتك: <#{room['id']}>")
-                                            else:
-                                                await send_message(session, api_base, channel_id, "ℹ️ " + result_message)
-                                        else:
-                                            await send_message(session, api_base, channel_id, "❌ قسم الدعم غير موجود. شغّل !setup.")
                                 if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
                                 if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai ", "!تكت ")) and content != "!اغلاق") or content in ("مسح", "ف", "ق")) and guild_id:
@@ -498,40 +546,6 @@ async def run():
                                         continue
 
 
-                                elif content.startswith("!تكت "):
-                                    if data.get("channel_id") is None:
-                                        continue
-                                    if content[5:].strip() in TICKET_TYPES and (await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}") or {}).get("name") != "🎫・فتح-تكت":
-                                        await send_message(session, api_base, channel_id, "افتح التكت من روم 🎫・فتح-تكت فقط.")
-                                        continue
-
-                                    if not guild_id:
-                                        continue
-                                    ticket_type = TICKET_TYPES.get(content[5:].strip())
-                                    if not ticket_type:
-                                        await send_message(session, api_base, channel_id,
-                                            "اختر نوع التكت بإرسال الرقم في روم 🎫・فتح-تكت:\n"
-                                            "1 مشكلة تقنية\n2 شكوى\n3 استفسار\n4 طلب مساعدة\n5 اقتراح\n6 التواصل مع الإدارة\n"
-                                            "ثم اكتب: !تكت رقم-الاختيار")
-                                    else:
-                                        channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
-                                        roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
-                                        support_role = next((r for r in (roles or []) if r.get("name") == "🎫・Ticket Support"), None)
-                                        category = next((c for c in (channels or []) if c.get("name") == "🎫・الدعم-الفني"), None)
-                                        logs = next((c for c in (channels or []) if c.get("name") == "🧾・سجل-التكت"), None)
-                                        if not category:
-                                            await send_message(session, api_base, channel_id, "❌ شغّل !setup أولاً لإنشاء قسم الدعم.")
-                                        else:
-                                            author_name = (data.get("member") or {}).get("nick") or author.get("username") or "عضو"
-                                            room, message = await open_ticket(
-                                                session, api_base, guild_id, author.get("id"), author_name,
-                                                ticket_type.replace("-", " "), support_role.get("id") if support_role else None,
-                                                category.get("id"), logs.get("id") if logs else None
-                                            )
-                                            if room:
-                                                await send_message(session, api_base, channel_id, f"✅ تم فتح تكتك: <#{room['id']}>")
-                                            else:
-                                                await send_message(session, api_base, channel_id, "ℹ️ " + message)
                                 elif content == "!اغلاق":
                                     tickets = load_tickets()
                                     info = tickets.get(str(channel_id))
