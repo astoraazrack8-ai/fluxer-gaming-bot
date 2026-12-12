@@ -54,22 +54,17 @@ async def send_message(session, api_base, channel_id, content):
 async def setup_guild(session, api_base, guild_id, requester_id):
     guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
     if not guild:
-        print("Setup stopped: could not read guild details.")
-        return
+        return "❌ ما قدرت أقرأ معلومات السيرفر."
     if str(guild.get("owner_id")) != str(requester_id):
-        print("Setup denied: only the server owner can run !setup.")
-        return
+        return "⛔ الأمر للمالك فقط."
 
     channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
     roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
     if channels is None or roles is None:
-        print("Setup stopped: bot needs permission to view channels and roles.")
-        return
+        return "❌ البوت ما عنده صلاحية عرض الرومات والرتب."
 
     channel_by_name = {c.get("name"): c for c in channels}
     role_names = {r.get("name") for r in roles}
-    # Fluxer permission bits: VIEW_CHANNEL=1024, SEND_MESSAGES=2048,
-    # READ_MESSAGE_HISTORY=65536, CONNECT=1048576, SPEAK=2097152.
     view_history = str(1024 + 65536)
     chat_allow = str(1024 + 2048 + 65536)
     voice_allow = str(1024 + 1048576 + 2097152)
@@ -77,27 +72,30 @@ async def setup_guild(session, api_base, guild_id, requester_id):
     hidden_deny = str(1024 + 2048)
 
     plan = [
-        ("📢・الأخبار", 4, view_history, read_only_deny, [
-            (0, "الإعلانات"), (0, "القوانين"), (0, "الترحيب")
+        ("📢・الأخبار", view_history, read_only_deny, [
+            (0, "📢・الإعلانات"), (0, "📘・القوانين"), (0, "👋・الترحيب")
         ]),
-        ("🤖・البوتات", 4, chat_allow, "0", [
-            (0, "أوامر-البوتات")
+        ("🤖・البوتات", chat_allow, "0", [
+            (0, "🤖・أوامر-البوتات")
         ]),
-        ("🎮・الألعاب", 4, chat_allow, "0", [
-            (0, "شات-عام"), (0, "ماينكرافت"), (0, "ببجي"), (0, "اقتراحات")
+        ("🎮・الألعاب", chat_allow, "0", [
+            (0, "💬・شات-عام"), (0, "⛏️・ماينكرافت"), (0, "🎯・ببجي"), (0, "💡・اقتراحات")
         ]),
-        ("🔊・الصوتيات", 4, voice_allow, "0", [
-            (2, "فويس-عام"), (2, "ماينكرافت-فويس"), (2, "ببجي-فويس")
+        ("🔊・الصوتيات", voice_allow, "0", [
+            (2, "🔊・فويس-عام"), (2, "⛏️・ماينكرافت-فويس"), (2, "🎯・ببجي-فويس")
         ]),
-        ("🛡️・الإدارة", 4, "0", hidden_deny, [
-            (0, "شات-الإدارة"), (0, "الشكاوى")
+        ("🛡️・الإدارة", "0", hidden_deny, [
+            (0, "🛡️・شات-الإدارة"), (0, "📩・الشكاوى")
         ]),
     ]
 
     created_channels = 0
-    for category_name, _, allow, deny, children in plan:
+    existing_channels = 0
+    for category_name, allow, deny, children in plan:
         category = channel_by_name.get(category_name)
-        if not category:
+        if category:
+            existing_channels += 1
+        else:
             category = await api_request(
                 session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
                 {"type": 4, "name": category_name}
@@ -110,7 +108,6 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             print(f"Could not create/find category: {category_name}")
             continue
 
-        # Set category-level @everyone permissions; child channels inherit them.
         overwrite = await api_request(
             session, api_base, "PUT",
             f"/v1/channels/{category['id']}/permissions/{guild_id}",
@@ -120,8 +117,8 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             print(f"Could not set permissions for category: {category_name}")
 
         for channel_type, channel_name in children:
-            existing = channel_by_name.get(channel_name)
-            if existing:
+            if channel_by_name.get(channel_name):
+                existing_channels += 1
                 continue
             created = await api_request(
                 session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
@@ -133,6 +130,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
                 await asyncio.sleep(6.2)
 
     created_roles = 0
+    existing_roles = 0
     role_plan = [
         ("👑・المالك", 0xF1C40F),
         ("🛡️・الإدارة", 0xE74C3C),
@@ -143,6 +141,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
     ]
     for role_name, color in role_plan:
         if role_name in role_names:
+            existing_roles += 1
             continue
         created = await api_request(
             session, api_base, "POST", f"/v1/guilds/{guild_id}/roles",
@@ -152,13 +151,43 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             created_roles += 1
             await asyncio.sleep(6.2)
 
-    welcome_channel = channel_by_name.get("الترحيب")
-    if welcome_channel:
+    welcome_channel = channel_by_name.get("👋・الترحيب")
+    if welcome_channel and created_channels:
         await send_message(
             session, api_base, welcome_channel["id"],
             "👋 روم الترحيب جاهز! الرسائل فيه للأعضاء الجدد والبوت فقط."
         )
-    print(f"Setup finished: {created_channels} channels/categories, {created_roles} roles.")
+
+    if created_channels == 0 and created_roles == 0:
+        return "✅ الرومات والرتب موجودة مسبقًا، ما كررت ولا أنشأت أي شيء."
+    return (f"✅ تم الإعداد! أنشأت {created_channels} روم/تصنيف و{created_roles} رتبة. "
+            f"الموجود مسبقًا: {existing_channels} روم/تصنيف و{existing_roles} رتبة.")
+
+
+async def reset_guild(session, api_base, guild_id, requester_id):
+    guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
+    if not guild or str(guild.get("owner_id")) != str(requester_id):
+        return "⛔ الأمر للمالك فقط."
+    names = {
+        "📢・الأخبار", "📢・الإعلانات", "📘・القوانين", "👋・الترحيب",
+        "🤖・البوتات", "🤖・أوامر-البوتات", "🎮・الألعاب", "💬・شات-عام",
+        "⛏️・ماينكرافت", "🎯・ببجي", "💡・اقتراحات", "🔊・الصوتيات",
+        "🔊・فويس-عام", "⛏️・ماينكرافت-فويس", "🎯・ببجي-فويس",
+        "🛡️・الإدارة", "🛡️・شات-الإدارة", "📩・الشكاوى"
+    }
+    channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
+    if channels is None:
+        return "❌ ما قدرت أجيب قائمة الرومات."
+    deleted = 0
+    for channel in channels:
+        if channel.get("name") in names:
+            result = await api_request(
+                session, api_base, "DELETE", f"/v1/channels/{channel['id']}"
+            )
+            if result is not None:
+                deleted += 1
+                await asyncio.sleep(1)
+    return f"🗑️ حذفت {deleted} من رومات وتصنيفات البوت. الرتب وباقي رومات السيرفر ما انحذفت."
 
 
 async def heartbeat_loop(ws, interval, sequence_ref):
@@ -264,17 +293,29 @@ async def run():
                                         "🤖 أوامر Fluxer Gaming Bot:\n"
                                         "!ping — اختبار البوت\n"
                                         "!help — عرض المساعدة\n"
-                                        "!setup — إعداد رومات ورتب السيرفر (للمالك فقط)"
+                                        "!setup — إنشاء الرومات بدون تكرار (للمالك فقط)\\n"
+                                        "!reset — طلب حذف رومات البوت وإعادة إنشائها (للمالك فقط)\\n"
+                                        "!reset-confirm — تأكيد الحذف وإعادة الإنشاء"
                                     )
                                 elif content.lower() in ("!setup", "!إعداد"):
                                     if guild_id:
+                                        await send_message(session, api_base, channel_id, "⏳ عم أفحص الرومات والرتب...")
+                                        result = await setup_guild(session, api_base, guild_id, author.get("id"))
+                                        await send_message(session, api_base, channel_id, result)
+                                elif content.lower() == "!reset":
+                                    if guild_id:
                                         await send_message(
                                             session, api_base, channel_id,
-                                            "⏳ عم أجهّز الرومات والرتب. قد يستغرق الإعداد دقيقة أو دقيقتين."
+                                            "⚠️ للتأكيد: اكتب !reset-confirm لحذف رومات وتصنيفات البوت المحددة ثم إعادة إنشائها. لن أحذف الرتب أو الرومات الأخرى."
                                         )
-                                        await setup_guild(
-                                            session, api_base, guild_id, author.get("id")
-                                        )
+                                elif content.lower() == "!reset-confirm":
+                                    if guild_id:
+                                        await send_message(session, api_base, channel_id, "⏳ عم بحذف رومات البوت وبعيد إنشاءها...")
+                                        result = await reset_guild(session, api_base, guild_id, author.get("id"))
+                                        await send_message(session, api_base, channel_id, result)
+                                        if result.startswith("🗑️"):
+                                            setup_result = await setup_guild(session, api_base, guild_id, author.get("id"))
+                                            await send_message(session, api_base, channel_id, setup_result)
 
                             elif event == "GUILD_MEMBER_ADD":
                                 guild_id = data.get("guild_id")
