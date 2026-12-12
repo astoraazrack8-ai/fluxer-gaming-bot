@@ -810,7 +810,7 @@ def save_ai_conversations(data):
 
 async def ask_ai(session, prompt, conversation_key):
     if not OPENAI_API_KEY:
-        return "ميزة الذكاء الاصطناعي غير مفعّلة. أضف OPENAI_API_KEY إلى Secrets في Codespaces."
+        return "ميزة الذكاء الاصطناعي غير مفعّلة. أضف OPENAI_API_KEY كمتغير بيئة في إعدادات Startup لدى الاستضافة."
 
     conversations = load_ai_conversations()
     history = conversations.get(str(conversation_key), [])
@@ -869,7 +869,7 @@ async def heartbeat_loop(ws, interval, sequence_ref):
 
 async def run():
     if not TOKEN:
-        raise RuntimeError("Missing FLUXER_BOT_TOKEN. Add it as a Codespaces secret.")
+        raise RuntimeError("Missing FLUXER_BOT_TOKEN. Add it in Silly Development > Startup > Environment Variables, then save and restart the server.")
 
     timeout = aiohttp.ClientTimeout(total=60, connect=20, sock_read=None)
     async with aiohttp.ClientSession(timeout=timeout) as session:
