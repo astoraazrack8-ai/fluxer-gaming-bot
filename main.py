@@ -165,7 +165,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             "🎫 **الدعم الفني**\n"
             "اختر نوع طلبك بإرسال رقم واحد في هذه الروم:\n"
             "1️⃣ مشكلة تقنية\n2️⃣ شكوى\n3️⃣ استفسار\n4️⃣ طلب مساعدة\n5️⃣ اقتراح\n6️⃣ التواصل مع الإدارة\n\n"
-            "بعدها اكتب الأمر بهذا الشكل: !تكت 1\n"
+            "أرسل رقم الخيار فقط هنا لفتح التكت.\n"
             "⚠️ يمنع فتح تكت بدون سبب واضح أو تكرار التكت لنفس المشكلة."
         )
     laws_channel = channel_by_name.get("📜・قوانين-الدعم")
@@ -467,6 +467,28 @@ async def run():
                                 if author.get("bot") or not channel_id:
                                     continue
 
+                                if content in TICKET_TYPES and guild_id:
+                                    source_channel = await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}")
+                                    if (source_channel or {}).get("name") == "🎫・فتح-تكت":
+                                        ticket_type = TICKET_TYPES[content].replace("-", " ")
+                                        channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
+                                        roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+                                        support_role = next((r for r in (roles or []) if r.get("name") == "🎫・Ticket Support"), None)
+                                        category = next((c for c in (channels or []) if c.get("name") == "🎫・الدعم-الفني"), None)
+                                        logs = next((c for c in (channels or []) if c.get("name") == "🧾・سجل-التكت"), None)
+                                        if category:
+                                            author_name = (data.get("member") or {}).get("nick") or author.get("username") or "عضو"
+                                            room, result_message = await open_ticket(
+                                                session, api_base, guild_id, author.get("id"), author_name,
+                                                ticket_type, support_role.get("id") if support_role else None,
+                                                category.get("id"), logs.get("id") if logs else None
+                                            )
+                                            if room:
+                                                await send_message(session, api_base, channel_id, f"✅ تم فتح تكتك: <#{room['id']}>")
+                                            else:
+                                                await send_message(session, api_base, channel_id, "ℹ️ " + result_message)
+                                        else:
+                                            await send_message(session, api_base, channel_id, "❌ قسم الدعم غير موجود. شغّل !setup.")
                                 if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
                                 if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai ", "!تكت ")) and content != "!اغلاق") or content in ("مسح", "ف", "ق")) and guild_id:
