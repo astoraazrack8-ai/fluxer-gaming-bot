@@ -157,6 +157,29 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             created_roles += 1
             await asyncio.sleep(0.8)
 
+
+    ticket_panel = channel_by_name.get("🎫・فتح-تكت")
+    if ticket_panel and created_channels:
+        await send_message(
+            session, api_base, ticket_panel["id"],
+            "🎫 **الدعم الفني**\n"
+            "اختر نوع طلبك بإرسال رقم واحد في هذه الروم:\n"
+            "1️⃣ مشكلة تقنية\n2️⃣ شكوى\n3️⃣ استفسار\n4️⃣ طلب مساعدة\n5️⃣ اقتراح\n6️⃣ التواصل مع الإدارة\n\n"
+            "بعدها اكتب الأمر بهذا الشكل: !تكت 1\n"
+            "⚠️ يمنع فتح تكت بدون سبب واضح أو تكرار التكت لنفس المشكلة."
+        )
+    laws_channel = channel_by_name.get("📜・قوانين-الدعم")
+    if laws_channel and created_channels:
+        await send_message(
+            session, api_base, laws_channel["id"],
+            "📜 **قوانين الدعم الفني**\n"
+            "1. يمنع فتح تكت بدون سبب واضح.\n"
+            "2. يمنع إزعاج فريق الدعم أو تكرار الطلب.\n"
+            "3. اشرح المشكلة بوضوح واحترام.\n"
+            "4. لا تشارك كلمات المرور أو بياناتك الخاصة.\n"
+            "5. استخدم نوع التكت المناسب لطلبك."
+        )
+
     welcome_channel = channel_by_name.get("👋・الترحيب")
     if welcome_channel and created_channels:
         await send_message(
@@ -454,6 +477,12 @@ async def run():
 
 
                                 elif content.startswith("!تكت "):
+                                    if data.get("channel_id") is None:
+                                        continue
+                                    if content[5:].strip() in TICKET_TYPES and (await api_request(session, api_base, "GET", f"/v1/channels/{channel_id}") or {}).get("name") != "🎫・فتح-تكت":
+                                        await send_message(session, api_base, channel_id, "افتح التكت من روم 🎫・فتح-تكت فقط.")
+                                        continue
+
                                     if not guild_id:
                                         continue
                                     ticket_type = TICKET_TYPES.get(content[5:].strip())
