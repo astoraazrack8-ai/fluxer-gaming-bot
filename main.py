@@ -568,34 +568,72 @@ def save_ticket_panels(data):
 
 async def ensure_ticket_panel(session, api_base, guild_id, channel_id):
     panels = load_ticket_panels()
-    if str(guild_id) in panels:
-        existing = await api_request(session, api_base, "GET",
-            f"/v1/channels/{channel_id}/messages/{panels[str(guild_id)]}")
+    embed = {
+        "title": "🎫 الدعم الفني | مركز التذاكر",
+        "description": (
+            "مرحباً بك في مركز الدعم الفني!\n"
+            "اختر نوع طلبك من التفاعلات أسفل هذه الرسالة، وسيفتح لك البوت تذكرة خاصة لا يراها إلا أنت وفريق الدعم.\n\n"
+            "**أنواع التذاكر**\n"
+            "🛠️ **مشكلة تقنية** — مشكلة في البوت أو السيرفر.\n"
+            "🚨 **شكوى** — للإبلاغ عن مخالفة أو مشكلة مع عضو.\n"
+            "❓ **استفسار** — سؤال يحتاج إلى توضيح.\n"
+            "📩 **طلب مساعدة** — تحتاج إلى مساعدة من الفريق.\n"
+            "💡 **اقتراح** — فكرة لتطوير المجتمع.\n"
+            "👑 **التواصل مع الإدارة** — طلب يخص الإدارة."
+        ),
+        "color": 5793266,
+        "fields": [
+            {
+                "name": "📌 قبل فتح التذكرة",
+                "value": (
+                    "• اشرح طلبك بوضوح واحترام.\n"
+                    "• أرفق صورة أو تفاصيل تساعد الفريق على فهم المشكلة.\n"
+                    "• لا تكرر التذكرة لنفس الموضوع؛ تابع داخل تذكرتك الحالية.\n"
+                    "• لا تشارك كلمات المرور أو رموز التحقق أو بياناتك الخاصة.\n"
+                    "• يمنع السبام أو إزعاج فريق الدعم."
+                ),
+                "inline": False
+            },
+            {
+                "name": "🔒 الخصوصية",
+                "value": "التذكرة خاصة بصاحبها وفريق الدعم، ولا تظهر رسائلها في روم فتح التذاكر.",
+                "inline": False
+            }
+        ],
+        "footer": {"text": "مجتمع الألعاب • فريق الدعم الفني"}
+    }
+
+    existing_id = panels.get(str(guild_id))
+    if existing_id:
+        existing = await api_request(
+            session, api_base, "GET",
+            f"/v1/channels/{channel_id}/messages/{existing_id}"
+        )
         if existing:
-            return
+            updated = await api_request(
+                session, api_base, "PATCH",
+                f"/v1/channels/{channel_id}/messages/{existing_id}",
+                {"content": "", "embeds": [embed]}
+            )
+            if updated is not None:
+                print("Ticket panel embed updated.")
+                return
+
     panel = await api_request(
         session, api_base, "POST", f"/v1/channels/{channel_id}/messages",
-        {"content":
-            "🎫 **الدعم الفني**\n"
-            "اختر نوع طلبك بالضغط على رمز التفاعل المناسب أسفل الرسالة:\n\n"
-            "🛠️ — مشكلة تقنية\n"
-            "🚨 — شكوى\n"
-            "❓ — استفسار\n"
-            "📩 — طلب مساعدة\n"
-            "💡 — اقتراح\n"
-            "👑 — التواصل مع الإدارة\n\n"
-            "⚠️ يمنع فتح تكت بدون سبب واضح أو تكرار التكت لنفس المشكلة."
-        }
+        {"embeds": [embed]}
     )
     if not panel or not panel.get("id"):
-        print("Could not create ticket selection panel.")
+        print("Could not create ticket selection embed.")
         return
     panels[str(guild_id)] = str(panel["id"])
     save_ticket_panels(panels)
     from urllib.parse import quote
     for emoji in TICKET_TYPES:
-        await api_request(session, api_base, "PUT",
-            f"/v1/channels/{channel_id}/messages/{panel['id']}/reactions/{quote(emoji, safe='')}/@me")
+        await api_request(
+            session, api_base, "PUT",
+            f"/v1/channels/{channel_id}/messages/{panel['id']}/reactions/{quote(emoji, safe='')}/@me"
+        )
         await asyncio.sleep(0.2)
 
 
