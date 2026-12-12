@@ -79,6 +79,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
         ("🎉・الفعاليات", chat_allow, "0", [(0, "🎉・إعلانات-الفعاليات"), (0, "🏅・نتائج-المسابقات"), (0, "🎁・الهدايا"), (0, "🗓️・جدول-الفعاليات")]),
         ("🤖・البوت-والذكاء", chat_allow, "0", [(0, "🤖・أوامر-البوت"), (0, "🧠・اسأل-الذكاء"), (0, "🛠️・دعم-البوت")]),
         ("🔊・الرومات-الصوتية", voice_allow, "0", [(2, "🔊・جلسة-عامة"), (2, "🎮・قيم-ونلعب"), (2, "👥・تجميع-فريق"), (2, "☕・سوالف-هادية"), (2, "🎵・استراحة"), (2, "🎙️・بودكاست"), (2, "🔒・غرفة-خاصة"), (2, "➕・أنشئ-غرفتك")]),
+        ("🎫・الدعم-الفني", chat_allow, "0", [(0, "🎫・فتح-تكت"), (0, "📜・قوانين-الدعم"), (0, "🧾・سجل-التكت")]),
         ("🛡️・مركز-الإدارة", "0", hidden_deny, [(0, "🛡️・شات-الإدارة"), (0, "📩・الشكاوى"), (0, "🚨・بلاغات"), (0, "📝・سجل-الإدارة"), (0, "📋・طلبات-الدعم")]),
     ]
 
@@ -142,6 +143,7 @@ async def setup_guild(session, api_base, guild_id, requester_id):
         ("🎁・Giveaway Winner", 0xF5B041), ("🔥・Active Member", 0xE67E22),
         ("💬・Chat Champion", 0x5DADE2), ("🎖️・Trusted", 0x7DCEA0),
         ("🚫・Retired Staff", 0x7B7D7D),
+        ("🎫・Ticket Support", 0xE67E22),
     ]
     for role_name, color in role_plan:
         if role_name in role_names:
@@ -185,6 +187,7 @@ async def reset_guild(session, api_base, guild_id, requester_id):
         "🎉・الفعاليات", "🎉・إعلانات-الفعاليات", "🏅・نتائج-المسابقات", "🎁・الهدايا", "🗓️・جدول-الفعاليات",
         "🤖・البوت-والذكاء", "🧠・اسأل-الذكاء", "🛠️・دعم-البوت",
         "🔊・الرومات-الصوتية", "🎮・قيم-ونلعب", "👥・تجميع-فريق", "☕・سوالف-هادية", "🎵・استراحة", "🎙️・بودكاست", "🔒・غرفة-خاصة", "➕・أنشئ-غرفتك",
+        "🎫・الدعم-الفني", "🎫・فتح-تكت", "📜・قوانين-الدعم", "🧾・سجل-التكت",
         "🛡️・مركز-الإدارة", "🚨・بلاغات", "📝・سجل-الإدارة", "📋・طلبات-الدعم",
         "📢・الأخبار", "الإعلانات", "القوانين", "الترحيب",
         "🤖・البوتات", "أوامر-البوتات", "🎮・الألعاب", "شات-عام",
@@ -212,7 +215,7 @@ async def reset_guild(session, api_base, guild_id, requester_id):
         "💫・Special Member", "🎥・Streamer", "▶️・YouTuber", "🎵・TikToker",
         "🎨・Creator", "🤝・Friend", "💰・Store Customer", "🌱・New Member",
         "🥇・Event Winner", "🎁・Giveaway Winner", "🔥・Active Member",
-        "💬・Chat Champion", "🎖️・Trusted", "🚫・Retired Staff"
+        "💬・Chat Champion", "🎖️・Trusted", "🚫・Retired Staff", "🎫・Ticket Support"
     }
     roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
     deleted_roles = 0
@@ -280,6 +283,67 @@ async def set_channel_writable(session, api_base, guild_id, channel_id, writable
         {"type": 0, "allow": allow, "deny": deny}
     )
     return result is not None
+
+
+TICKETS_FILE = "tickets.json"
+TICKET_TYPES = {
+    "1": "مشكلة-تقنية",
+    "2": "شكوى",
+    "3": "استفسار",
+    "4": "طلب-مساعدة",
+    "5": "اقتراح",
+    "6": "التواصل-مع-الإدارة",
+}
+
+def load_tickets():
+    try:
+        with open(TICKETS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_tickets(data):
+    temp = TICKETS_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, TICKETS_FILE)
+
+async def open_ticket(session, api_base, guild_id, user_id, user_name, ticket_type, support_role_id, parent_id, log_channel_id):
+    existing = load_tickets()
+    for channel_id, info in existing.items():
+        if str(info.get("guild_id")) == str(guild_id) and str(info.get("owner_id")) == str(user_id) and not info.get("closed"):
+            return None, "عندك تكت مفتوح بالفعل: <#" + str(channel_id) + ">"
+    safe_name = "".join(ch for ch in str(user_name) if ch.isalnum() or ch in "-_")[:18] or "member"
+    room_name = "🎫-" + ticket_type + "-" + safe_name
+    overwrites = [
+        {"id": str(guild_id), "type": 0, "allow": "0", "deny": "67584"},
+        {"id": str(user_id), "type": 1, "allow": "68608", "deny": "0"},
+    ]
+    if support_role_id:
+        overwrites.append({"id": str(support_role_id), "type": 0, "allow": "68608", "deny": "0"})
+    channel = await api_request(
+        session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
+        {"type": 0, "name": room_name, "parent_id": parent_id, "permission_overwrites": overwrites}
+    )
+    if not channel or not channel.get("id"):
+        return None, "تعذر إنشاء التكت. تأكد من صلاحيات إدارة الرومات والرتب."
+    channel_id = str(channel["id"])
+    existing[channel_id] = {
+        "guild_id": str(guild_id), "owner_id": str(user_id),
+        "type": ticket_type, "closed": False
+    }
+    save_tickets(existing)
+    await send_message(
+        session, api_base, channel_id,
+        f"🎫 أهلاً <@{user_id}>! تم فتح تكت **{ticket_type}** بنجاح.\n"
+        "🛡️ فريق الدعم سيتابع طلبك هنا.\n"
+        "📌 اشرح المشكلة أو طلبك بالتفصيل، ولا تفتح تكت آخر لنفس الموضوع.\n"
+        "🔒 لإغلاق التكت اكتب: !اغلاق"
+    )
+    if log_channel_id:
+        await send_message(session, api_base, log_channel_id, f"🎫 تم فتح تكت جديد: <#{channel_id}> بواسطة <@{user_id}> — {ticket_type}")
+    return channel, "تم فتح التكت."
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 AI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -382,12 +446,59 @@ async def run():
 
                                 if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
-                                if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai "))) or content in ("مسح", "ف", "ق")) and guild_id:
+                                if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai ", "!تكت "))) or content in ("مسح", "ف", "ق")) and guild_id:
                                     guild_info = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
                                     if not guild_info or not is_command_admin(guild_id, author.get("id"), guild_info.get("owner_id")):
                                         await send_message(session, api_base, channel_id, "⛔ ما عندك صلاحية لاستخدام أوامر البوت.")
                                         continue
 
+
+                                elif content.startswith("!تكت "):
+                                    if not guild_id:
+                                        continue
+                                    ticket_type = TICKET_TYPES.get(content[5:].strip())
+                                    if not ticket_type:
+                                        await send_message(session, api_base, channel_id,
+                                            "اختر نوع التكت بإرسال الرقم في روم 🎫・فتح-تكت:\n"
+                                            "1 مشكلة تقنية\n2 شكوى\n3 استفسار\n4 طلب مساعدة\n5 اقتراح\n6 التواصل مع الإدارة\n"
+                                            "ثم اكتب: !تكت رقم-الاختيار")
+                                    else:
+                                        channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
+                                        roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+                                        support_role = next((r for r in (roles or []) if r.get("name") == "🎫・Ticket Support"), None)
+                                        category = next((c for c in (channels or []) if c.get("name") == "🎫・الدعم-الفني"), None)
+                                        logs = next((c for c in (channels or []) if c.get("name") == "🧾・سجل-التكت"), None)
+                                        if not category:
+                                            await send_message(session, api_base, channel_id, "❌ شغّل !setup أولاً لإنشاء قسم الدعم.")
+                                        else:
+                                            author_name = (data.get("member") or {}).get("nick") or author.get("username") or "عضو"
+                                            room, message = await open_ticket(
+                                                session, api_base, guild_id, author.get("id"), author_name,
+                                                ticket_type.replace("-", " "), support_role.get("id") if support_role else None,
+                                                category.get("id"), logs.get("id") if logs else None
+                                            )
+                                            if room:
+                                                await send_message(session, api_base, channel_id, f"✅ تم فتح تكتك: <#{room['id']}>")
+                                            else:
+                                                await send_message(session, api_base, channel_id, "ℹ️ " + message)
+                                elif content == "!اغلاق":
+                                    tickets = load_tickets()
+                                    info = tickets.get(str(channel_id))
+                                    if not info or info.get("closed"):
+                                        await send_message(session, api_base, channel_id, "هذا الروم ليس تكت مفتوحاً.")
+                                    else:
+                                        roles_data = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+                                        support = next((r for r in (roles_data or []) if r.get("name") == "🎫・Ticket Support"), None)
+                                        member_data = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/members/{author.get('id')}")
+                                        member_roles = (member_data or {}).get("roles", [])
+                                        allowed = str(author.get("id")) == str(info.get("owner_id")) or (support and str(support.get("id")) in [str(x) for x in member_roles]) or str(author.get("id")) == str((await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")).get("owner_id"))
+                                        if not allowed:
+                                            await send_message(session, api_base, channel_id, "⛔ إغلاق التكت لصاحبه أو فريق الدعم فقط.")
+                                        else:
+                                            tickets[str(channel_id)]["closed"] = True
+                                            save_tickets(tickets)
+                                            await api_request(session, api_base, "PUT", f"/v1/channels/{channel_id}/permissions/{info['owner_id']}", {"type": 1, "allow": "0", "deny": "2048"})
+                                            await send_message(session, api_base, channel_id, "🔒 تم إغلاق التكت. فريق الدعم يستطيع إعادة فتحه أو حذفه يدوياً.")
                                 if content.lower() == "!ping":
                                     await send_message(
                                         session, api_base, channel_id,
@@ -402,6 +513,8 @@ async def run():
                                         "!setup — إنشاء الرومات بدون تكرار (للمالك فقط)\n"
                                         "!reset — طلب حذف رومات البوت وإعادة إنشائها (للمالك فقط)\n"
                                         "!reset-confirm — تأكيد حذف رومات ورتب البوت وإعادة إنشائها\\n"
+                                        "!تكت 1 إلى 6 — فتح تكت حسب نوع المشكلة\\n"
+                                        "!اغلاق — إغلاق التكت الحالي\\n"
                                         "!اعطاء_صلاحية @عضو — منح صلاحيات الإدارة للأوامر\\n"
                                         "!سحب_صلاحية @عضو — سحب الصلاحية\\n"
                                         "مسح — حذف رسائل الروم (آخر 100 رسالة)\\nف — فتح الكتابة\\nق — قفل الكتابة"
