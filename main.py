@@ -6,6 +6,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 import aiohttp
 
 TOKEN = os.getenv("FLUXER_BOT_TOKEN")
+BOT_USER_ID = None
 INSTANCE_ORIGIN = os.getenv("FLUXER_INSTANCE_ORIGIN", "https://fluxer.com")
 
 
@@ -384,6 +385,8 @@ async def open_ticket(session, api_base, guild_id, user_id, user_name, ticket_ty
         {"id": str(guild_id), "type": 0, "allow": "0", "deny": "68608"},
         {"id": str(user_id), "type": 1, "allow": "68608", "deny": "0"},
     ]
+    if BOT_USER_ID:
+        overwrites.append({"id": str(BOT_USER_ID), "type": 1, "allow": "68608", "deny": "0"})
     if support_role_id:
         overwrites.append({"id": str(support_role_id), "type": 0, "allow": "68608", "deny": "0"})
     channel = await api_request(
@@ -497,7 +500,9 @@ async def run():
                             data = payload.get("d") or {}
 
                             if event == "READY":
+                                global BOT_USER_ID
                                 user = data.get("user", {})
+                                BOT_USER_ID = user.get("id")
                                 print(f"Bot online as {user.get('username', 'unknown')}.")
 
                             elif event == "MESSAGE_REACTION_ADD":
