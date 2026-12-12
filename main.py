@@ -293,8 +293,8 @@ def normalize_chat_text(value):
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
     value = value.replace("ـ", "")
     value = value.translate(str.maketrans({"أ":"ا", "إ":"ا", "آ":"ا", "ى":"ي", "ة":"ه"}))
-    value = re.sub(r"[^a-z0-9\\u0600-\\u06ff]+", " ", value)
-    return re.sub(r"\\s+", " ", value).strip()
+    value = re.sub(r"[^a-z0-9\u0600-\u06ff]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
 
 def contains_serious_insult(content):
     normalized = normalize_chat_text(content)
@@ -330,11 +330,10 @@ def save_moderation_warnings(data):
     os.replace(temp, MODERATION_FILE)
 
 async def moderate_chat_message(session, api_base, guild_id, channel_id, message_id, user_id, content):
+    if not contains_serious_insult(content):
+        return False
     guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
     if not guild or str(guild.get("owner_id")) == str(user_id) or is_command_admin(guild_id, user_id, guild.get("owner_id")):
-        return False
-
-    if not contains_serious_insult(content):
         return False
 
     deleted = await api_request(session, api_base, "DELETE",
@@ -366,7 +365,7 @@ async def moderate_chat_message(session, api_base, guild_id, channel_id, message
     if deleted is None:
         await send_message(session, api_base, channel_id, "⚠️ رصد البوت إساءة لفظية لكنه لم يستطع حذف الرسالة. تحقق من صلاحية إدارة الرسائل.")
     if action is None:
-        await send_message(session, api_base, channel_id, notice + "\\n⚠️ لم تنجح العقوبة تلقائياً؛ يحتاج الأمر إلى تدخل المشرفين والتحقق من صلاحيات البوت.")
+        await send_message(session, api_base, channel_id, notice + "\n⚠️ لم تنجح العقوبة تلقائياً؛ يحتاج الأمر إلى تدخل المشرفين والتحقق من صلاحيات البوت.")
     else:
         await send_message(session, api_base, channel_id, notice)
     return True
