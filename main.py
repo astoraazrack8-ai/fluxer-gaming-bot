@@ -237,6 +237,17 @@ async def run():
                                 if author.get("bot") or not channel_id:
                                     continue
 
+                                # Only the server owner may issue bot commands.
+                                if content.startswith("!") and guild_id:
+                                    guild_info = await api_request(
+                                        session, api_base, "GET", f"/v1/guilds/{guild_id}"
+                                    )
+                                    if not guild_info or str(guild_info.get("owner_id")) != str(author.get("id")):
+                                        print(f"Ignored command from non-owner user {author.get('id')}.")
+                                        continue
+                                elif content.startswith("!"):
+                                    continue
+
                                 if content.lower() == "!ping":
                                     await send_message(
                                         session, api_base, channel_id,
