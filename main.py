@@ -705,6 +705,11 @@ async def run():
                                         "os": "linux",
                                         "browser": "Fluxer Gaming Bot",
                                         "device": "server"
+                                    },
+                                    "presence": {
+                                        "status": "online",
+                                        "afk": false,
+                                        "mobile": false
                                     }
                                 }
                             })
@@ -732,6 +737,11 @@ async def run():
                                 user = data.get("user", {})
                                 BOT_USER_ID = user.get("id")
                                 print(f"Bot online as {user.get('username', 'unknown')}.")
+                                await ws.send_json({
+                                    "op": 3,
+                                    "d": {"status": "online", "afk": False, "mobile": False}
+                                })
+                                print("Presence set to online.")
 
                             elif event == "MESSAGE_REACTION_ADD":
                                 guild_id = data.get("guild_id")
