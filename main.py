@@ -352,9 +352,9 @@ async def run():
                                 if author.get("bot") or not channel_id:
                                     continue
 
-                                if content.startswith("!") and not guild_id:
+                                if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
-                                if content.startswith("!") and guild_id:
+                                if (content.startswith("!") or content in ("مسح", "ف", "ق")) and guild_id:
                                     guild_info = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
                                     if not guild_info or not is_command_admin(guild_id, author.get("id"), guild_info.get("owner_id")):
                                         await send_message(session, api_base, channel_id, "⛔ ما عندك صلاحية لاستخدام أوامر البوت.")
