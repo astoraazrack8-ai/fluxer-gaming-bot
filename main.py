@@ -68,27 +68,34 @@ async def setup_guild(session, api_base, guild_id, requester_id):
 
     channel_by_name = {c.get("name"): c for c in channels}
     role_names = {r.get("name") for r in roles}
+    # Fluxer permission bits: VIEW_CHANNEL=1024, SEND_MESSAGES=2048,
+    # READ_MESSAGE_HISTORY=65536, CONNECT=1048576, SPEAK=2097152.
+    view_history = str(1024 + 65536)
+    chat_allow = str(1024 + 2048 + 65536)
+    voice_allow = str(1024 + 1048576 + 2097152)
+    read_only_deny = str(2048)
+    hidden_deny = str(1024 + 2048)
+
     plan = [
-        ("📢・الأخبار", [
+        ("📢・الأخبار", 4, view_history, read_only_deny, [
             (0, "الإعلانات"), (0, "القوانين"), (0, "الترحيب")
         ]),
-        ("🤖・البوتات", [
+        ("🤖・البوتات", 4, chat_allow, "0", [
             (0, "أوامر-البوتات")
         ]),
-        ("🎮・الألعاب", [
+        ("🎮・الألعاب", 4, chat_allow, "0", [
             (0, "شات-عام"), (0, "ماينكرافت"), (0, "ببجي"), (0, "اقتراحات")
         ]),
-        ("🔊・الصوتيات", [
+        ("🔊・الصوتيات", 4, voice_allow, "0", [
             (2, "فويس-عام"), (2, "ماينكرافت-فويس"), (2, "ببجي-فويس")
         ]),
-        ("🛡️・الإدارة", [
+        ("🛡️・الإدارة", 4, "0", hidden_deny, [
             (0, "شات-الإدارة"), (0, "الشكاوى")
         ]),
     ]
 
-    welcome_channel_id = None
     created_channels = 0
-    for category_name, children in plan:
+    for category_name, _, allow, deny, children in plan:
         category = channel_by_name.get(category_name)
         if not category:
             category = await api_request(
@@ -100,13 +107,21 @@ async def setup_guild(session, api_base, guild_id, requester_id):
                 created_channels += 1
                 await asyncio.sleep(6.2)
         if not category:
+            print(f"Could not create/find category: {category_name}")
             continue
+
+        # Set category-level @everyone permissions; child channels inherit them.
+        overwrite = await api_request(
+            session, api_base, "PUT",
+            f"/v1/channels/{category['id']}/permissions/{guild_id}",
+            {"type": 0, "allow": allow, "deny": deny}
+        )
+        if overwrite is None:
+            print(f"Could not set permissions for category: {category_name}")
 
         for channel_type, channel_name in children:
             existing = channel_by_name.get(channel_name)
             if existing:
-                if channel_name == "الترحيب":
-                    welcome_channel_id = existing.get("id")
                 continue
             created = await api_request(
                 session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
@@ -115,10 +130,9 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             if created:
                 channel_by_name[channel_name] = created
                 created_channels += 1
-                if channel_name == "الترحيب":
-                    welcome_channel_id = created.get("id")
                 await asyncio.sleep(6.2)
 
+    created_roles = 0
     role_plan = [
         ("👑・المالك", 0xF1C40F),
         ("🛡️・الإدارة", 0xE74C3C),
@@ -127,7 +141,6 @@ async def setup_guild(session, api_base, guild_id, requester_id):
         ("🎮・لاعب", 0x2ECC71),
         ("👤・عضو", 0x95A5A6),
     ]
-    created_roles = 0
     for role_name, color in role_plan:
         if role_name in role_names:
             continue
@@ -139,20 +152,12 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             created_roles += 1
             await asyncio.sleep(6.2)
 
-    if welcome_channel_id:
+    welcome_channel = channel_by_name.get("الترحيب")
+    if welcome_channel:
         await send_message(
-            session, api_base, welcome_channel_id,
-            "👋 روم الترحيب جاهز! سيتم الترحيب بالأعضاء الجدد هنا."
+            session, api_base, welcome_channel["id"],
+            "👋 روم الترحيب جاهز! الرسائل فيه للأعضاء الجدد والبوت فقط."
         )
-    await send_message(
-        session, api_base, next(
-            (c.get("id") for c in channels if c.get("name") == "أوامر-البوتات"),
-            None
-        ) or next((c.get("id") for c in channel_by_name.values() if c.get("name") == "أوامر-البوتات"), None)
-        or next((c.get("id") for c in channels if c.get("type") == 0), None),
-        f"✅ انتهى إعداد السيرفر. أُنشئت {created_channels} قناة/فئة و{created_roles} رتبة.\n"
-        "ملاحظة: الرتب أُنشئت بلا صلاحيات إدارية تلقائية؛ وزّعها يدويًا بأمان."
-    ) if (channels or channel_by_name) else None
     print(f"Setup finished: {created_channels} channels/categories, {created_roles} roles.")
 
 
