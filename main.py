@@ -677,7 +677,7 @@ async def run():
         ws_url = gateway_url_with_parameters(gateway["url"])
         print("Connecting to Fluxer Gateway...")
 
-        async with session.ws_connect(ws_url, heartbeat=None, max_msg_size=16384) as ws:
+        async with session.ws_connect(ws_url, heartbeat=None, max_msg_size=8 * 1024 * 1024) as ws:
             sequence_ref = {"sequence": None}
             heartbeat_task = None
 
