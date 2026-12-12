@@ -1,6 +1,9 @@
 import asyncio
 import json
 import os
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 
 import aiohttp
@@ -266,6 +269,107 @@ def is_command_admin(guild_id, user_id, owner_id):
         return True
     saved = load_command_permissions()
     return str(user_id) in saved.get(str(guild_id), [])
+
+# Chat greetings and escalating anti-insult moderation.
+MODERATION_FILE = "moderation_warnings.json"
+
+ARABIC_INSULTS = {
+    "كلب", "حيوان", "حمار", "غبي", "احمق", "قحبه", "شرموط", "شرموطه",
+    "منيوك", "خول", "عرص", "زب", "كس", "طيز", "يلعن", "ابن الكلب",
+    "ابن الشرموطه", "كسمك", "كس امك", "نيك", "متناك", "قواد"
+}
+ENGLISH_INSULTS = {
+    "fuck", "fucker", "fucking", "motherfucker", "shit", "bullshit",
+    "bitch", "bastard", "asshole", "dickhead", "cunt", "whore", "slut"
+}
+GREETINGS = {
+    "السلام عليكم", "السلام عليكم ورحمة الله وبركاته", "مرحبا", "مرحبا",
+    "اهلا", "اهلا وسهلا", "هلا", "هلا والله", "يا هلا", "صباح الخير",
+    "مساء الخير", "hi", "hello", "hey", "heya", "good morning", "good evening"
+}
+
+def normalize_chat_text(value):
+    value = unicodedata.normalize("NFKC", str(value or "")).lower()
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.replace("ـ", "")
+    value = value.translate(str.maketrans({"أ":"ا", "إ":"ا", "آ":"ا", "ى":"ي", "ة":"ه"}))
+    value = re.sub(r"[^a-z0-9\\u0600-\\u06ff]+", " ", value)
+    return re.sub(r"\\s+", " ", value).strip()
+
+def contains_serious_insult(content):
+    normalized = normalize_chat_text(content)
+    padded = " " + normalized + " "
+    for phrase in ARABIC_INSULTS | ENGLISH_INSULTS:
+        term = normalize_chat_text(phrase)
+        if term and (" " + term + " ") in padded:
+            return True
+    return False
+
+def greeting_reply(content):
+    normalized = normalize_chat_text(content)
+    if not normalized:
+        return None
+    for greeting in sorted(GREETINGS, key=len, reverse=True):
+        term = normalize_chat_text(greeting)
+        if normalized == term or normalized.startswith(term + " "):
+            return "وعليكم السلام ورحمة الله وبركاته 🌟" if term.startswith("السلام عليكم") else "أهلاً وسهلاً! نورت السيرفر 💙"
+    return None
+
+def load_moderation_warnings():
+    try:
+        with open(MODERATION_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_moderation_warnings(data):
+    temp = MODERATION_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, MODERATION_FILE)
+
+async def moderate_chat_message(session, api_base, guild_id, channel_id, message_id, user_id, content):
+    guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
+    if not guild or str(guild.get("owner_id")) == str(user_id) or is_command_admin(guild_id, user_id, guild.get("owner_id")):
+        return False
+
+    if not contains_serious_insult(content):
+        return False
+
+    deleted = await api_request(session, api_base, "DELETE",
+        f"/v1/channels/{channel_id}/messages/{message_id}")
+    warnings = load_moderation_warnings()
+    key = f"{guild_id}:{user_id}"
+    count = int(warnings.get(key, 0)) + 1
+    warnings[key] = count
+    save_moderation_warnings(warnings)
+
+    if count == 1:
+        until = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        action = await api_request(session, api_base, "PATCH",
+            f"/v1/guilds/{guild_id}/members/{user_id}",
+            {"communication_disabled_until": until, "timeout_reason": "إساءة لفظية - المخالفة الأولى"})
+        notice = f"⚠️ <@{user_id}> تم حذف رسالتك بسبب الإساءة اللفظية. هذا التحذير الأول، وتم إسكاتك 5 دقائق. المخالفة القادمة ستؤدي إلى عقوبة أشد."
+    elif count == 2:
+        until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        action = await api_request(session, api_base, "PATCH",
+            f"/v1/guilds/{guild_id}/members/{user_id}",
+            {"communication_disabled_until": until, "timeout_reason": "إساءة لفظية - المخالفة الثانية"})
+        notice = f"🚨 <@{user_id}> هذا تحذيرك الثاني والأخير. تم إسكاتك ساعة، وإذا تكررت الإساءة سيتم حظرك من السيرفر."
+    else:
+        action = await api_request(session, api_base, "PUT",
+            f"/v1/guilds/{guild_id}/bans/{user_id}",
+            {"reason": "تكرار الإساءة اللفظية بعد التحذيرات", "delete_message_seconds": 86400})
+        notice = f"⛔ <@{user_id}> تم حظرك بسبب تكرار الإساءة اللفظية بعد التحذيرات."
+
+    if deleted is None:
+        await send_message(session, api_base, channel_id, "⚠️ رصد البوت إساءة لفظية لكنه لم يستطع حذف الرسالة. تحقق من صلاحية إدارة الرسائل.")
+    if action is None:
+        await send_message(session, api_base, channel_id, notice + "\\n⚠️ لم تنجح العقوبة تلقائياً؛ يحتاج الأمر إلى تدخل المشرفين والتحقق من صلاحيات البوت.")
+    else:
+        await send_message(session, api_base, channel_id, notice)
+    return True
 
 async def clear_channel_messages(session, api_base, channel_id):
     deleted = 0
@@ -541,6 +645,20 @@ async def run():
                                 guild_id = data.get("guild_id")
                                 if author.get("bot") or not channel_id:
                                     continue
+
+                                if guild_id:
+                                    message_id = data.get("id")
+                                    user_id = str(author.get("id") or "")
+                                    if message_id and user_id:
+                                        handled = await moderate_chat_message(
+                                            session, api_base, guild_id, channel_id,
+                                            message_id, user_id, content
+                                        )
+                                        if handled:
+                                            continue
+                                    reply = greeting_reply(content)
+                                    if reply:
+                                        await send_message(session, api_base, channel_id, reply)
 
                                 if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
