@@ -340,7 +340,7 @@ async def open_ticket(session, api_base, guild_id, user_id, user_name, ticket_ty
     safe_name = "".join(ch for ch in str(user_name) if ch.isalnum() or ch in "-_")[:18] or "member"
     room_name = "🎫-" + ticket_type + "-" + safe_name
     overwrites = [
-        {"id": str(guild_id), "type": 0, "allow": "0", "deny": "67584"},
+        {"id": str(guild_id), "type": 0, "allow": "0", "deny": "68608"},
         {"id": str(user_id), "type": 1, "allow": "68608", "deny": "0"},
     ]
     if support_role_id:
@@ -469,7 +469,7 @@ async def run():
 
                                 if (content.startswith("!") or content in ("مسح", "ف", "ق")) and not guild_id:
                                     continue
-                                if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai ", "!تكت "))) or content in ("مسح", "ف", "ق")) and guild_id:
+                                if ((content.startswith("!") and not content.startswith(("!اسأل ", "!ai ", "!تكت ")) and content != "!اغلاق") or content in ("مسح", "ف", "ق")) and guild_id:
                                     guild_info = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
                                     if not guild_info or not is_command_admin(guild_id, author.get("id"), guild_info.get("owner_id")):
                                         await send_message(session, api_base, channel_id, "⛔ ما عندك صلاحية لاستخدام أوامر البوت.")
