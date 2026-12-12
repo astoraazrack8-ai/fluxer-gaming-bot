@@ -4,4 +4,4 @@ __pycache__/
 *.py[cod]
 command_permissions.json
 command_permissions.json.tmp
-tickets.json
+tickets.json\nticket_panel.json\n
