@@ -293,8 +293,8 @@ async def run():
                                         "🤖 أوامر Fluxer Gaming Bot:\n"
                                         "!ping — اختبار البوت\n"
                                         "!help — عرض المساعدة\n"
-                                        "!setup — إنشاء الرومات بدون تكرار (للمالك فقط)\\n"
-                                        "!reset — طلب حذف رومات البوت وإعادة إنشائها (للمالك فقط)\\n"
+                                        "!setup — إنشاء الرومات بدون تكرار (للمالك فقط)\n"
+                                        "!reset — طلب حذف رومات البوت وإعادة إنشائها (للمالك فقط)\n"
                                         "!reset-confirm — تأكيد الحذف وإعادة الإنشاء"
                                     )
                                 elif content.lower() in ("!setup", "!إعداد"):
@@ -327,7 +327,7 @@ async def run():
                                 )
                                 channels = (guild or {}).get("channels") or []
                                 welcome = next(
-                                    (c for c in channels if c.get("name") in ("الترحيب", "welcome")),
+                                    (c for c in channels if c.get("name") in ("👋・الترحيب", "الترحيب", "welcome")),
                                     None
                                 )
                                 if welcome:
