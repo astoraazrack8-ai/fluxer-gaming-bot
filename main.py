@@ -32,7 +32,10 @@ async def send_message(session, api_base, channel_id, content):
     headers = {"Authorization": f"Bot {TOKEN}"}
     async with session.post(url, headers=headers, json={"content": content}) as response:
         if response.status >= 400:
-            print(f"Message send failed ({response.status}): {await response.text()}")
+            request_id = response.headers.get("X-Request-ID") or response.headers.get("X-Correlation-ID") or "غير متوفر"
+            print(f"Message send failed ({response.status}); API={api_base}; Request-ID={request_id}: {await response.text()}")
+        else:
+            print("Message sent successfully.")
 
 
 async def heartbeat_loop(ws, interval, sequence_ref):
@@ -48,6 +51,7 @@ async def run():
     timeout = aiohttp.ClientTimeout(total=60, connect=20, sock_read=None)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         api_base = await discover_api_base(session)
+        print(f"Discovered Fluxer API: {api_base}")
         headers = {"Authorization": f"Bot {TOKEN}"}
 
         async with session.get(f"{api_base}/v1/gateway/bot", headers=headers) as response:
