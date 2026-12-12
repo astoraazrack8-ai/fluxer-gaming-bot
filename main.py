@@ -55,6 +55,47 @@ async def send_message(session, api_base, channel_id, content):
         print("Message sent successfully.")
 
 
+async def ensure_server_rules(session, api_base, channel_id):
+    marker = "📜 **قوانين مجتمع الألعاب**"
+    messages = await api_request(
+        session, api_base, "GET",
+        f"/v1/channels/{channel_id}/messages?limit=100"
+    )
+    if isinstance(messages, list) and any(marker in (m.get("content") or "") for m in messages):
+        return False
+
+    rules = (
+        marker + "\\n"
+        "أهلاً بك في مجتمعنا! وجودك معنا يعني موافقتك على القوانين التالية:\\n\\n"
+        "**1) الاحترام والتعامل**\\n"
+        "• احترم جميع الأعضاء مهما اختلفت آراؤهم أو مستويات لعبهم.\\n"
+        "• يمنع السبّ والشتم والإهانة والتنمر والتحرش أو الاستفزاز المتعمد.\\n"
+        "• ناقش الأفكار والألعاب بهدوء، ولا تحوّل النقاش إلى مشاجرة.\\n\\n"
+        "**2) الشات والرسائل**\\n"
+        "• امنع تكرار الرسائل والإزعاج والمنشن الجماعي دون حاجة.\\n"
+        "• يمنع نشر الروابط المشبوهة أو الاحتيالية أو الملفات الضارة.\\n"
+        "• استخدم كل روم للموضوع المخصص له، ولا تنشر محتوى غير مناسب.\\n"
+        "• يمنع الإعلان أو الترويج للسيرفرات والحسابات دون إذن الإدارة.\\n\\n"
+        "**3) اللعب والصوتيات**\\n"
+        "• العب بروح رياضية، وتقبّل الفوز والخسارة.\\n"
+        "• يمنع الغش أو استغلال الثغرات أو تخريب تجربة اللاعبين الآخرين.\\n"
+        "• لا تصرخ أو تشغّل أصواتاً مزعجة في الرومات الصوتية.\\n"
+        "• احترم خصوصية الآخرين، ولا تسجّل أو تنشر محادثاتهم دون موافقتهم.\\n\\n"
+        "**4) الخصوصية والأمان**\\n"
+        "• لا تشارك كلمات المرور أو رموز التحقق أو بياناتك الشخصية.\\n"
+        "• لا تنتحل شخصية عضو أو إداري أو جهة رسمية.\\n"
+        "• أبلغ الإدارة عن الاحتيال أو السلوك المخالف عبر روم الدعم أو التكت.\\n\\n"
+        "**5) الإدارة والعقوبات**\\n"
+        "• اتبع تعليمات المشرفين، وقدّم اعتراضك بأدب عبر التكت.\\n"
+        "• يمنع التحايل على العقوبات أو استخدام حسابات بديلة لتجاوزها.\\n"
+        "• تختلف العقوبة حسب المخالفة، وقد تشمل حذف المحتوى أو التحذير أو الميوت أو الحظر.\\n"
+        "• يمنع استغلال الثغرات أو تعطيل البوتات أو أدوات الحماية.\\n\\n"
+        "✅ استمتع، تعاون مع اللاعبين، وساعدنا نحافظ على مجتمع آمن وممتع للجميع."
+    )
+    result = await send_message(session, api_base, channel_id, rules)
+    return result is not None
+
+
 async def setup_guild(session, api_base, guild_id, requester_id):
     guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
     if not guild:
@@ -161,6 +202,10 @@ async def setup_guild(session, api_base, guild_id, requester_id):
             created_roles += 1
             await asyncio.sleep(0.8)
 
+
+    rules_channel = channel_by_name.get("📜・القوانين")
+    if rules_channel:
+        await ensure_server_rules(session, api_base, rules_channel["id"])
 
     ticket_panel = channel_by_name.get("🎫・فتح-تكت")
     if ticket_panel:
