@@ -27,15 +27,133 @@ def gateway_url_with_parameters(url):
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
-async def send_message(session, api_base, channel_id, content):
-    url = f"{api_base}/v1/channels/{channel_id}/messages"
+async def api_request(session, api_base, method, path, body=None):
     headers = {"Authorization": f"Bot {TOKEN}"}
-    async with session.post(url, headers=headers, json={"content": content}) as response:
+    async with session.request(method, f"{api_base}{path}", headers=headers, json=body) as response:
+        text = await response.text()
         if response.status >= 400:
-            request_id = response.headers.get("X-Request-ID") or response.headers.get("X-Correlation-ID") or "غير متوفر"
-            print(f"Message send failed ({response.status}); API={api_base}; Request-ID={request_id}: {await response.text()}")
-        else:
-            print("Message sent successfully.")
+            print(f"API {method} {path} failed ({response.status}): {text}")
+            return None
+        if response.status == 204 or not text:
+            return {}
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return {}
+
+
+async def send_message(session, api_base, channel_id, content):
+    result = await api_request(
+        session, api_base, "POST",
+        f"/v1/channels/{channel_id}/messages", {"content": content}
+    )
+    if result is not None:
+        print("Message sent successfully.")
+
+
+async def setup_guild(session, api_base, guild_id, requester_id):
+    guild = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}")
+    if not guild:
+        print("Setup stopped: could not read guild details.")
+        return
+    if str(guild.get("owner_id")) != str(requester_id):
+        print("Setup denied: only the server owner can run !setup.")
+        return
+
+    channels = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/channels")
+    roles = await api_request(session, api_base, "GET", f"/v1/guilds/{guild_id}/roles")
+    if channels is None or roles is None:
+        print("Setup stopped: bot needs permission to view channels and roles.")
+        return
+
+    channel_by_name = {c.get("name"): c for c in channels}
+    role_names = {r.get("name") for r in roles}
+    plan = [
+        ("📢・الأخبار", [
+            (0, "الإعلانات"), (0, "القوانين"), (0, "الترحيب")
+        ]),
+        ("🤖・البوتات", [
+            (0, "أوامر-البوتات")
+        ]),
+        ("🎮・الألعاب", [
+            (0, "شات-عام"), (0, "ماينكرافت"), (0, "ببجي"), (0, "اقتراحات")
+        ]),
+        ("🔊・الصوتيات", [
+            (2, "فويس-عام"), (2, "ماينكرافت-فويس"), (2, "ببجي-فويس")
+        ]),
+        ("🛡️・الإدارة", [
+            (0, "شات-الإدارة"), (0, "الشكاوى")
+        ]),
+    ]
+
+    welcome_channel_id = None
+    created_channels = 0
+    for category_name, children in plan:
+        category = channel_by_name.get(category_name)
+        if not category:
+            category = await api_request(
+                session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
+                {"type": 4, "name": category_name}
+            )
+            if category:
+                channel_by_name[category_name] = category
+                created_channels += 1
+                await asyncio.sleep(6.2)
+        if not category:
+            continue
+
+        for channel_type, channel_name in children:
+            existing = channel_by_name.get(channel_name)
+            if existing:
+                if channel_name == "الترحيب":
+                    welcome_channel_id = existing.get("id")
+                continue
+            created = await api_request(
+                session, api_base, "POST", f"/v1/guilds/{guild_id}/channels",
+                {"type": channel_type, "name": channel_name, "parent_id": category["id"]}
+            )
+            if created:
+                channel_by_name[channel_name] = created
+                created_channels += 1
+                if channel_name == "الترحيب":
+                    welcome_channel_id = created.get("id")
+                await asyncio.sleep(6.2)
+
+    role_plan = [
+        ("👑・المالك", 0xF1C40F),
+        ("🛡️・الإدارة", 0xE74C3C),
+        ("🔨・مشرف", 0x3498DB),
+        ("💎・VIP", 0x9B59B6),
+        ("🎮・لاعب", 0x2ECC71),
+        ("👤・عضو", 0x95A5A6),
+    ]
+    created_roles = 0
+    for role_name, color in role_plan:
+        if role_name in role_names:
+            continue
+        created = await api_request(
+            session, api_base, "POST", f"/v1/guilds/{guild_id}/roles",
+            {"name": role_name, "color": color, "permissions": "0", "hoist": True}
+        )
+        if created:
+            created_roles += 1
+            await asyncio.sleep(6.2)
+
+    if welcome_channel_id:
+        await send_message(
+            session, api_base, welcome_channel_id,
+            "👋 روم الترحيب جاهز! سيتم الترحيب بالأعضاء الجدد هنا."
+        )
+    await send_message(
+        session, api_base, next(
+            (c.get("id") for c in channels if c.get("name") == "أوامر-البوتات"),
+            None
+        ) or next((c.get("id") for c in channel_by_name.values() if c.get("name") == "أوامر-البوتات"), None)
+        or next((c.get("id") for c in channels if c.get("type") == 0), None),
+        f"✅ انتهى إعداد السيرفر. أُنشئت {created_channels} قناة/فئة و{created_roles} رتبة.\n"
+        "ملاحظة: الرتب أُنشئت بلا صلاحيات إدارية تلقائية؛ وزّعها يدويًا بأمان."
+    ) if (channels or channel_by_name) else None
+    print(f"Setup finished: {created_channels} channels/categories, {created_roles} roles.")
 
 
 async def heartbeat_loop(ws, interval, sequence_ref):
@@ -74,12 +192,10 @@ async def run():
                         try:
                             payload = json.loads(message.data)
                         except json.JSONDecodeError:
-                            print("Ignored a non-JSON Gateway message.")
                             continue
 
                         op = payload.get("op")
-
-                        if op == 10:  # Hello
+                        if op == 10:
                             interval = payload["d"]["heartbeat_interval"] / 1000
                             if heartbeat_task:
                                 heartbeat_task.cancel()
@@ -99,10 +215,10 @@ async def run():
                             })
                             print("Identify sent; waiting for Ready.")
 
-                        elif op == 1:  # Server-requested heartbeat
+                        elif op == 1:
                             await ws.send_json({"op": 1, "d": sequence_ref["sequence"]})
 
-                        elif op == 0:  # Dispatch
+                        elif op == 0:
                             if isinstance(payload.get("s"), int):
                                 sequence_ref["sequence"] = payload["s"]
 
@@ -117,7 +233,7 @@ async def run():
                                 author = data.get("author") or {}
                                 content = (data.get("content") or "").strip()
                                 channel_id = data.get("channel_id")
-
+                                guild_id = data.get("guild_id")
                                 if author.get("bot") or not channel_id:
                                     continue
 
@@ -131,7 +247,40 @@ async def run():
                                         session, api_base, channel_id,
                                         "🤖 أوامر Fluxer Gaming Bot:\n"
                                         "!ping — اختبار البوت\n"
-                                        "!help — عرض المساعدة"
+                                        "!help — عرض المساعدة\n"
+                                        "!setup — إعداد رومات ورتب السيرفر (للمالك فقط)"
+                                    )
+                                elif content.lower() in ("!setup", "!إعداد"):
+                                    if guild_id:
+                                        await send_message(
+                                            session, api_base, channel_id,
+                                            "⏳ عم أجهّز الرومات والرتب. قد يستغرق الإعداد دقيقة أو دقيقتين."
+                                        )
+                                        await setup_guild(
+                                            session, api_base, guild_id, author.get("id")
+                                        )
+
+                            elif event == "GUILD_MEMBER_ADD":
+                                guild_id = data.get("guild_id")
+                                user = data.get("user") or {}
+                                if not guild_id or not user.get("id"):
+                                    continue
+                                guild = await api_request(
+                                    session, api_base, "GET", f"/v1/guilds/{guild_id}"
+                                )
+                                channels = (guild or {}).get("channels") or []
+                                welcome = next(
+                                    (c for c in channels if c.get("name") in ("الترحيب", "welcome")),
+                                    None
+                                )
+                                if welcome:
+                                    member_count = (guild or {}).get("member_count", "؟")
+                                    display = user.get("global_name") or user.get("username") or "عضو جديد"
+                                    await send_message(
+                                        session, api_base, welcome["id"],
+                                        f"🎉 أهلاً وسهلاً بك يا {display}!\n"
+                                        f"❤️ نورت السيرفر، نتمنى لك وقتًا ممتعًا.\n"
+                                        f"👥 صار عدد أعضاء السيرفر: {member_count}"
                                     )
 
                     elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
