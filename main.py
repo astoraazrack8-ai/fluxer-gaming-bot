@@ -691,20 +691,59 @@ async def open_ticket(session, api_base, guild_id, user_id, user_name, ticket_ty
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 AI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+AI_CONVERSATIONS_FILE = "ai_conversations.json"
 
-async def ask_ai(session, prompt):
+def load_ai_conversations():
+    try:
+        with open(AI_CONVERSATIONS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def save_ai_conversations(data):
+    temp = AI_CONVERSATIONS_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, AI_CONVERSATIONS_FILE)
+
+async def ask_ai(session, prompt, conversation_key):
     if not OPENAI_API_KEY:
         return "ميزة الذكاء الاصطناعي غير مفعّلة. أضف OPENAI_API_KEY إلى Secrets في Codespaces."
+
+    conversations = load_ai_conversations()
+    history = conversations.get(str(conversation_key), [])
+    if not isinstance(history, list):
+        history = []
+
+    system_prompt = (
+        "أنت مساعد مجتمع ألعاب عربي. أجب بالعربية الواضحة وباختصار، وافهم سياق المحادثة السابقة. "
+        "احتفظ بسياق المهام التي يذكرها المستخدم: إذا بدأ مهمة ثم انتقل لمهمة أخرى، "
+        "لا تعتبر المهمة الأولى منتهية؛ تذكر أنها معلّقة وارجع إليها عندما يطلب المستخدم أو عندما يصبح ذلك مناسباً. "
+        "ميّز بوضوح بين المهام المكتملة والمعلّقة، واسأل سؤالاً واحداً عند غموض المطلوب. "
+        "لا تدّعِ تنفيذ أي إجراء خارج قدراتك، ولا تخترع نتائج. التزم بمحتوى مناسب للمراهقين."
+    )
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(history[-12:])
+    messages.append({"role": "user", "content": prompt[:4000]})
+
     headers = {"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"}
-    body = {"model": AI_MODEL, "messages": [{"role": "system", "content": "أنت مساعد مجتمع ألعاب عربي. أجب بالعربية الواضحة وباختصار، افهم السؤال واسأل للتوضيح عند الحاجة، ولا تخترع معلومات أو تدّعي تنفيذ أفعال. التزم بمحتوى مناسب للمراهقين."}, {"role": "user", "content": prompt[:4000]}], "temperature": 0.6, "max_tokens": 500}
+    body = {"model": AI_MODEL, "messages": messages, "temperature": 0.6, "max_tokens": 500}
     try:
         async with session.post("https://api.openai.com/v1/chat/completions", headers=headers, json=body) as response:
             data = await response.json()
             if response.status >= 400:
                 print(f"AI request failed ({response.status}): {data}")
                 return "تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً."
-            return data["choices"][0]["message"]["content"].strip()
-    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError):
+            answer = data["choices"][0]["message"]["content"].strip()
+            history.extend([
+                {"role": "user", "content": prompt[:4000]},
+                {"role": "assistant", "content": answer[:4000]}
+            ])
+            conversations[str(conversation_key)] = history[-12:]
+            save_ai_conversations(conversations)
+            return answer
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError, OSError):
         return "ما قدرت أوصل لخدمة الذكاء الاصطناعي حالياً."
 
 async def presence_loop(ws):
@@ -923,10 +962,12 @@ async def run():
                                         "مسح — حذف رسائل الروم (آخر 100 رسالة)\\nف — فتح الكتابة\\nق — قفل الكتابة"
                                     )
                                 elif content.startswith("!اسأل "):
-                                    answer = await ask_ai(session, content[6:].strip())
+                                    memory_key = f"{guild_id or 'dm'}:{channel_id}:{author.get('id')}"
+                                    answer = await ask_ai(session, content[6:].strip(), memory_key)
                                     await send_message(session, api_base, channel_id, answer)
                                 elif content.startswith("!ai "):
-                                    answer = await ask_ai(session, content[4:].strip())
+                                    memory_key = f"{guild_id or 'dm'}:{channel_id}:{author.get('id')}"
+                                    answer = await ask_ai(session, content[4:].strip(), memory_key)
                                     await send_message(session, api_base, channel_id, answer)
                                 elif content.lower() in ("!setup", "!إعداد"):
                                     if guild_id:
