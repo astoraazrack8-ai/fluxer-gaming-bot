@@ -2,3 +2,5 @@
 .venv/
 __pycache__/
 *.py[cod]
+command_permissions.json
+command_permissions.json.tmp
